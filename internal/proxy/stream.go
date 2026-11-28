@@ -142,6 +142,14 @@ func (d *Dispatcher) streamCopyTap(ctx context.Context, w http.ResponseWriter, r
 			}
 			return ttft, tapper, firstPayload, nil
 		}
+		// The terminal event ([DONE], message_stop, response.completed) was
+		// already written: the client holds the whole answer. Some upstreams
+		// keep the connection open after it, and the caller hangs up first;
+		// that read error is not a truncation, and an error frame after the
+		// terminal would be garbage to the client.
+		if tapper.terminal {
+			return ttft, tapper, firstPayload, nil
+		}
 		// The upstream died mid-stream. The 200 is already committed, so the
 		// only honest signal left is a terminal SSE error frame in the
 		// client's dialect — otherwise the client is left with a silent EOF.

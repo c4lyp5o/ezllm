@@ -333,6 +333,10 @@ type Result struct {
 	// Empty for native streams and for a stream the client abandoned before
 	// its terminal (client disconnects say nothing about the hop).
 	StreamOutcome string
+	// StreamTerminal: the stream's terminal event ([DONE], message_stop,
+	// response.completed) reached the client, so a hang-up after it is not
+	// a cut answer.
+	StreamTerminal bool
 }
 
 // Stream-delivery outcomes, in the vocabulary the ledger and hop-health read.
@@ -743,6 +747,7 @@ func (d *Dispatcher) commit(ctx context.Context, w http.ResponseWriter, resp *ht
 		res.Committed = true
 		ttft, tap, first, copyErr := d.streamCopyTap(ctx, w, resp, rt.Surface, tapConvention(rt, cross), start, !cross && resp.StatusCode < 400)
 		res.TTFTms = msAtLeastOne(ttft)
+		res.StreamTerminal = tap.terminal
 		if sourceTap != nil {
 			res.Usage = sourceTap.Usage()
 		} else if usage := tap.Usage(); usage != nil {

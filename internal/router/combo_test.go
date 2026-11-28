@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/c4lyp5o/ezllm/internal/provider"
+	"github.com/c4lyp5o/ezllm/internal/rules"
 	"github.com/c4lyp5o/ezllm/internal/store"
 )
 
@@ -323,5 +324,33 @@ func TestRulesVetoWinsOverEarlierStaticSkip(t *testing.T) {
 	var nu *ErrUnavailable
 	if !errors.As(err, &nu) {
 		t.Fatalf("want ErrUnavailable (429), got %v", err)
+	}
+}
+
+// A rules refusal already says "X is not available right now"; wrapped in
+// ErrUnavailable the 429 message printed that sentence twice (seen in the
+// ledger: "deepseek/deepseek-flash is not available right now: deepseek-flash
+// is not available right now: allowed 22:00-08:00").
+func TestRuleRefusalSaysUnavailableOnce(t *testing.T) {
+	refuse := func(_ context.Context, _ int64, model string) error {
+		return &rules.Refusal{Requested: model, Reason: rules.Reason{Kind: "window", Detail: "allowed 22:00-08:00"}}
+	}
+	for _, requested := range []string{"demo/qwen3.8-flash", "daily"} {
+		r := New(withCombo(newFake(), dayNightCombo())).WithEligibility(refuse)
+		_, err := r.ResolveCandidates(context.Background(), requested, provider.SurfaceChat, "test")
+		if err == nil {
+			t.Fatalf("%s: expected a refusal", requested)
+		}
+		msg := err.Error()
+		if n := strings.Count(msg, "not available right now"); n != 1 {
+			t.Errorf("%s: %q says it %d times, want once", requested, msg, n)
+		}
+		if !strings.Contains(msg, "allowed 22:00-08:00") {
+			t.Errorf("%s: %q lost the rule detail", requested, msg)
+		}
+		var ref *rules.Refusal
+		if !errors.As(err, &ref) {
+			t.Errorf("%s: the refusal must stay reachable for the 429 body", requested)
+		}
 	}
 }

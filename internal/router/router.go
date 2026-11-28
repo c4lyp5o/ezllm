@@ -22,6 +22,7 @@ import (
 
 	"github.com/c4lyp5o/ezllm/internal/provider"
 	"github.com/c4lyp5o/ezllm/internal/proxy"
+	"github.com/c4lyp5o/ezllm/internal/rules"
 	"github.com/c4lyp5o/ezllm/internal/settings"
 	"github.com/c4lyp5o/ezllm/internal/store"
 	"github.com/c4lyp5o/ezllm/internal/translate"
@@ -132,6 +133,17 @@ func (e *ErrUnavailable) Error() string {
 		return fmt.Sprintf("%q is not available right now", e.Requested)
 	}
 	return fmt.Sprintf("%q is not available right now: %s", e.Requested, e.Reason)
+}
+
+// refusalDetail is the reason inside an eligibility error. A rules refusal's
+// own Error() already says "X is not available right now", and ErrUnavailable
+// says it again, so the message printed it twice.
+func refusalDetail(err error) string {
+	var ref *rules.Refusal
+	if errors.As(err, &ref) && ref.Reason.Detail != "" {
+		return ref.Reason.Detail
+	}
+	return err.Error()
 }
 
 // Unwrap exposes the underlying eligibility error so errors.As can reach it.
@@ -648,7 +660,7 @@ func (r *Resolver) resolveCandidates(ctx context.Context, requested string, surf
 	// A direct route has nowhere to fail over to, so an ineligible model is a
 	// hard stop rather than a dropped candidate.
 	if err := r.eligibleHere(ctx, acct.ID, model); err != nil {
-		return nil, &ErrUnavailable{Requested: requested, Reason: err.Error(), cause: err}
+		return nil, &ErrUnavailable{Requested: requested, Reason: refusalDetail(err), cause: err}
 	}
 
 	key, err := r.catalog.PickKey(ctx, acct.ID)
@@ -826,7 +838,7 @@ func (r *Resolver) resolveCombo(ctx context.Context, name string, surface provid
 			if unavailable == nil {
 				unavailable = &ErrUnavailable{
 					Requested: name,
-					Reason:    fmt.Sprintf("hop %s/%s: %s", acct.Namespace, h.ModelID, err.Error()),
+					Reason:    fmt.Sprintf("hop %s/%s: %s", acct.Namespace, h.ModelID, refusalDetail(err)),
 					cause:     err,
 				}
 			}

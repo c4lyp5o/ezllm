@@ -143,6 +143,12 @@ func geminiToChat(model string, g geminiRequest, stream bool) (map[string]any, b
 					text.WriteString(p.Text)
 				}
 			}
+			if text.Len() == 0 && len(calls) == 0 {
+				// Only thoughts (which are not sent back): an assistant
+				// message with neither content nor tool calls is refused
+				// by chat providers.
+				continue
+			}
 			if text.Len() > 0 {
 				msg["content"] = text.String()
 			} else {

@@ -39,6 +39,28 @@ const composer = () => page.getByLabel('Message', { exact: true });
 const send = async (text) => { await composer().fill(text); await composer().press('Enter'); };
 const colText = (n) => page.getByRole('log', { name: `Conversation ${n}` }).innerText();
 
+// Scroll trace for the follow checks: every scroll on a column (time, top,
+// height, client height) and every input event, printed when a follow check
+// fails so a CI-only failure can be read from the log.
+await page.addInitScript(() => {
+  const trace = (window.__followTrace = []);
+  const t0 = performance.now();
+  const at = () => Math.round(performance.now() - t0);
+  document.addEventListener('scroll', (e) => {
+    const el = e.target;
+    if (el instanceof Element && el.getAttribute('role') === 'log') trace.push(`${at()} scroll top=${Math.round(el.scrollTop)} h=${el.scrollHeight} ch=${el.clientHeight}`);
+  }, true);
+  for (const k of ['wheel', 'pointerdown', 'keydown', 'touchmove']) document.addEventListener(k, (e) => trace.push(`${at()} ${k} on ${e.target?.tagName ?? '?'}${e.target?.getAttribute?.('role') ? '[' + e.target.getAttribute('role') + ']' : ''}`), true);
+  new MutationObserver(() => {
+    const on = [...document.querySelectorAll('button')].some((b) => /Jump to latest/.test(b.textContent ?? ''));
+    if (on !== window.__chip) { window.__chip = on; trace.push(`${at()} chip ${on ? 'shown' : 'gone'}`); }
+  }).observe(document, { childList: true, subtree: true });
+});
+const followCheck = async (name, ok, detail) => {
+  check(name, ok, detail);
+  if (!ok) console.log('follow trace:\n  ' + (await page.evaluate(() => window.__followTrace.slice(-60).join('\n  '))));
+};
+
 try {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${t.base}/chat`);
@@ -52,8 +74,8 @@ try {
   const box = await composer().boundingBox();
   check('composer stays on screen after a long answer', box !== null && box.y + box.height <= 900, box);
   const near = await page.getByRole('log', { name: 'Conversation 1' }).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 60);
-  check('the column follows the stream to the bottom', near);
-  check('no "Jump to latest" while at the bottom', (await page.getByRole('button', { name: /Jump to latest/ }).count()) === 0);
+  await followCheck('the column follows the stream to the bottom', near);
+  await followCheck('no "Jump to latest" while at the bottom', (await page.getByRole('button', { name: /Jump to latest/ }).count()) === 0);
   // The scroll area itself gets shorter (as when a row appears below it) and
   // the content then settles a few pixels: it must stay at the bottom with no chip.
   await page.getByRole('log', { name: 'Conversation 1' }).evaluate((el) => {
@@ -66,8 +88,8 @@ try {
   await page.getByRole('log', { name: 'Conversation 1' }).evaluate((el) => { el.firstElementChild.style.marginBottom = '-6px'; });
   await page.waitForTimeout(200);
   const shrunk = await page.getByRole('log', { name: 'Conversation 1' }).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
-  check('a shorter column keeps following the bottom', shrunk < 48, shrunk);
-  check('a shorter column shows no "Jump to latest"', (await page.getByRole('button', { name: /Jump to latest/ }).count()) === 0);
+  await followCheck('a shorter column keeps following the bottom', shrunk < 48, shrunk);
+  await followCheck('a shorter column shows no "Jump to latest"', (await page.getByRole('button', { name: /Jump to latest/ }).count()) === 0);
   await page.getByRole('log', { name: 'Conversation 1' }).evaluate((el) => { el.parentElement.style.flex = ''; el.parentElement.style.height = ''; el.firstElementChild.style.marginBottom = ''; });
   await page.waitForTimeout(200);
   // The content shrinks a little (the browser clamps the position up and queues
@@ -100,7 +122,7 @@ try {
   await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2);
   await page.mouse.wheel(0, -120);
   await page.getByRole('button', { name: /Jump to latest/ }).waitFor({ timeout: 5000 }).catch(() => {});
-  check('a small wheel scroll up offers "Jump to latest"', (await page.getByRole('button', { name: /Jump to latest/ }).count()) === 1);
+  await followCheck('a small wheel scroll up offers "Jump to latest"', (await page.getByRole('button', { name: /Jump to latest/ }).count()) === 1);
 
   // ── served-by + stats from the ledger ──
   check('request is tagged with a session id', /^chat-/.test(posts[0].headers['x-ezllm-session'] ?? ''), posts[0].headers['x-ezllm-session']);

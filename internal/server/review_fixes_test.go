@@ -309,3 +309,45 @@ func TestTokenListCarriesBucketUse(t *testing.T) {
 		}
 	}
 }
+
+// A combo PATCH that leaves out notes keeps them; sending "" clears them.
+func TestComboPatchKeepsNotes(t *testing.T) {
+	h := newHarness(t, (&fakeUpstream{models: []string{"m"}}).handler())
+	acct := seededAccount(t, h)
+	code, resp := jsonDo(t, h, "POST", "/admin/combos", "tok-admin", map[string]any{
+		"name": "noted", "strategy": "failover", "notes": "for the night shift",
+		"hops": []any{map[string]any{"account_id": acct, "model_id": "m", "weight": 1}},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %s", code, resp)
+	}
+	id := int64(mustJSON(t, resp)["id"].(float64))
+	notes := func() string {
+		combos, err := h.db.ListCombos(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range combos {
+			if c.ID == id {
+				return c.Notes
+			}
+		}
+		t.Fatal("combo gone")
+		return ""
+	}
+	if got := notes(); got != "for the night shift" {
+		t.Fatalf("notes after create = %q", got)
+	}
+	if code, resp = jsonDo(t, h, "PATCH", fmt.Sprintf("/admin/combos/%d", id), "tok-admin", map[string]any{"enabled": false}); code != http.StatusOK {
+		t.Fatalf("patch enabled: %d %s", code, resp)
+	}
+	if got := notes(); got != "for the night shift" {
+		t.Fatalf("notes = %q after a PATCH without them, want them kept", got)
+	}
+	if code, resp = jsonDo(t, h, "PATCH", fmt.Sprintf("/admin/combos/%d", id), "tok-admin", map[string]any{"notes": ""}); code != http.StatusOK {
+		t.Fatalf("patch notes: %d %s", code, resp)
+	}
+	if got := notes(); got != "" {
+		t.Fatalf("notes = %q after PATCH \"\", want cleared", got)
+	}
+}

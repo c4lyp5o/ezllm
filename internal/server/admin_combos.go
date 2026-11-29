@@ -317,6 +317,7 @@ func (s *Server) handleCombo(w http.ResponseWriter, r *http.Request) {
 			AutoFree              *bool                `json:"auto_free"`
 			AutoFreeAccounts      *[]int64             `json:"auto_free_accounts"`
 			AutoFreeInclude       *[]store.FreeInclude `json:"auto_free_include"`
+			Notes                 *string              `json:"notes"`
 			CompressionProfileRaw json.RawMessage      `json:"compression_profile_id"`
 			ContextSizeRaw        json.RawMessage      `json:"context_size"`
 			// sticky_idle_s 0 means "never release on idle", so presence, not
@@ -389,6 +390,10 @@ func (s *Server) handleCombo(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Hops == nil {
 			c.Hops = cur.Hops
+		}
+		c.Notes = cur.Notes
+		if body.Notes != nil {
+			c.Notes = *body.Notes
 		}
 		c.AutoFree, c.AutoFreeAccounts, c.AutoFreeInclude = cur.AutoFree, cur.AutoFreeAccounts, cur.AutoFreeInclude
 		if body.AutoFree != nil {

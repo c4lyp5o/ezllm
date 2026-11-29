@@ -140,6 +140,9 @@ func (s *StreamReader) end(err error) {
 	}
 	s.done = true
 	s.outcome = FinishFailed
+	// The source was cut, not refused: hop health counts it as truncated,
+	// apart from a real error frame.
+	s.decoder.truncated = true
 	if !s.encoder.opts.Legacy {
 		_ = s.encoder.Emit(&s.out, Event{Kind: EventError, Error: &ErrorIR{Type: "api_error", Message: tr.Reason}, Usage: s.decoder.usage})
 		return

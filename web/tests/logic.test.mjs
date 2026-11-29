@@ -12,7 +12,7 @@ const dir = await mkdtemp(join(tmpdir(), 'ezllm-logic-'));
 try {
   const entry = join(dir, 'entry.ts');
   await writeFile(entry, `
-    export { safeHref } from ${JSON.stringify(join(src, 'utils/lib.ts'))};
+    export { safeHref, fmtMoney } from ${JSON.stringify(join(src, 'utils/lib.ts'))};
     export { globMatch, keyState } from ${JSON.stringify(join(src, 'utils/connect.ts'))};
     export { buildBuildings, niceCeil, scaleCeiling, rulerTicks, share, floorsOf, windowMix, planRows, placeSigns, signLine, MAX_FLOORS } from ${JSON.stringify(join(src, 'utils/city.ts'))};
     export { looksBinary, fenceFor } from ${JSON.stringify(join(src, 'utils/chatlog.ts'))};
@@ -30,6 +30,12 @@ try {
   await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error', jsx: 'automatic' });
   globalThis.window = { location: { href: 'http://localhost/' } };
   const m = await import(pathToFileURL(out).href);
+
+  // Money: two decimals, and a tiny overdraft is not "-$0.00".
+  assert.equal(m.fmtMoney(1204.5), '$1,204.50');
+  assert.equal(m.fmtMoney(-2.5), '-$2.50');
+  assert.equal(m.fmtMoney(-0.004), '$0.00');
+  assert.equal(m.fmtMoney(-0.004, ''), '0.00');
 
   // Markdown links: only http(s) and mailto survive.
   assert.equal(m.safeHref('https://example.com/a'), 'https://example.com/a');

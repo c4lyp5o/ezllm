@@ -112,8 +112,8 @@ func TestParseRequestRefusesWhatTheCLICannotCarry(t *testing.T) {
 		"legacy functions":      {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
 		"max tokens":            {`{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
 		"max completion tokens": {`{"model":"m","max_completion_tokens":10,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"n>1":                   {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
-		"json format":           {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "protocol_unsupported"},
+		"n>1":                   {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"json format":           {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
 		"image part":            {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
 		"no user turn":          {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
 	}

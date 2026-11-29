@@ -66,16 +66,17 @@ func TestParseRequestCarriesImages(t *testing.T) {
 
 func TestParseRequestRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ body, code string }{
-		"functions":    {`{"model":"m","functions":[{"name":"f"}],"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
-		"web tool":     {`{"model":"m","tools":[{"type":"web_search"}],"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"functions":    {`{"model":"m","functions":[{"name":"f"}],"messages":[{"role":"user","content":"x"}]}`, "chat_tools_unsupported"},
+		"web tool":     {`{"model":"m","tools":[{"type":"web_search"}],"messages":[{"role":"user","content":"x"}]}`, "chat_tools_unsupported"},
 		"bad choice":   {`{"model":"m","tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":42,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
 		"tool no id":   {`{"model":"m","messages":[{"role":"user","content":"x"},{"role":"assistant","tool_calls":[{"id":"c1","function":{"name":"f","arguments":"{}"}}]},{"role":"tool","content":"r"}]}`, "invalid_request"},
 		"no model":     {`{"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
-		"n=2":          {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"n=2":          {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
 		"empty":        {`{"model":"m","messages":[]}`, "invalid_request"},
 		"last is asst": {`{"model":"m","messages":[{"role":"user","content":"x"},{"role":"assistant","content":"y"}]}`, "invalid_request"},
 		"bad role":     {`{"model":"m","messages":[{"role":"wizard","content":"x"}]}`, "invalid_request"},
-		"audio part":   {`{"model":"m","messages":[{"role":"user","content":[{"type":"input_audio"}]}]}`, "invalid_request"},
+		"audio part":   {`{"model":"m","messages":[{"role":"user","content":[{"type":"input_audio"}]}]}`, "chat_content_unsupported"},
+		"unnamed tool": {`{"model":"m","tools":[{"type":"function","function":{}}],"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
 		"not json":     {`{`, "invalid_request"},
 	} {
 		_, err := ParseRequest([]byte(tc.body))

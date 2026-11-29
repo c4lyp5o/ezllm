@@ -91,7 +91,7 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 		return Request{}, Unsupported{Code: "chat_tools_unsupported", Msg: "client tools are not supported by the Antigravity bridge"}
 	}
 	if cr.N != nil && *cr.N != 1 {
-		return Request{}, Unsupported{Code: "invalid_request", Msg: "n must be 1: the subscription generates one choice per turn"}
+		return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "n must be 1: the subscription generates one choice per turn"}
 	}
 	if len(cr.Messages) == 0 {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
@@ -129,6 +129,9 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 		case "", "text":
 		case "json_object":
 			system = append(system, "Respond with a single valid JSON object and nothing else.")
+		case "json_schema":
+			// A valid request this CLI cannot constrain: another hop can.
+			return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "response_format json_schema is not supported on this Antigravity hop"}
 		default:
 			return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("response_format type %q is not supported", rf.Type)}
 		}
@@ -181,7 +184,7 @@ func contentText(raw json.RawMessage) (string, error) {
 		case "text", "input_text":
 			texts = append(texts, p.Text)
 		default:
-			return "", Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("content part type %q is not supported: the Antigravity bridge takes text only", p.Type)}
+			return "", Unsupported{Code: "chat_content_unsupported", Msg: fmt.Sprintf("content part type %q is not supported: the Antigravity bridge takes text only", p.Type)}
 		}
 	}
 	return strings.Join(texts, "\n"), nil

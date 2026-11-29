@@ -25,7 +25,8 @@ export function formatTokens(n: number): string {
 export function fmtMoney(n: number, sign = '$'): string {
   if (!Number.isFinite(n)) return '–';
   const s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${n < 0 ? '-' : ''}${sign}${s}`;
+  // A tiny overdraft rounds to 0.00: no "-$0.00" (the server's money() agrees).
+  return `${n < 0 && s !== '0.00' ? '-' : ''}${sign}${s}`;
 }
 
 /** A compression share as a whole percent (34%, never 34.2%). */

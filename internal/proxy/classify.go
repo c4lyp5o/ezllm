@@ -85,10 +85,13 @@ func refusesHistory(resp *http.Response) bool {
 		strings.Contains(s, "needs the reasoning of every")
 }
 
-// refusesTools reports a 400 from a hop that cannot honor requested tools or
-// parameters: the Copilot CLI bridge refuses `tools` by name (code
-// chat_tools_unsupported) when the CLI's tool channel is missing or at another
-// protocol version, or a tool cannot be registered. It describes the HOP, not the body, so a
+// refusesTools reports a 400 from a hop that cannot honor requested tools,
+// parameters or content: the subscription bridges refuse what their CLI cannot
+// carry (codes chat_tools_unsupported, chat_parameter_unsupported and
+// chat_content_unsupported: a tool type, n > 1, a response_format, an image
+// part on a text-only hop). Measured 2026-11-15: a Copilot response_format
+// refusal still coded protocol_unsupported ended combo "maxine" with three
+// hops left. It describes the HOP, not the body, so a
 // hop that does support tools can serve the identical request — committing the
 // 400 instead ended the client run with three working hops left in the combo
 // (measured 2026-11-05).
@@ -100,7 +103,8 @@ func refusesTools(resp *http.Response) bool {
 		return false
 	}
 	s := strings.ToLower(string(peekBody(resp, maxErrPeek)))
-	return strings.Contains(s, "chat_tools_unsupported") || strings.Contains(s, "chat_parameter_unsupported")
+	return strings.Contains(s, "chat_tools_unsupported") || strings.Contains(s, "chat_parameter_unsupported") ||
+		strings.Contains(s, "chat_content_unsupported")
 }
 
 // deniesModelAccess reports a 401/403 whose body says the HOP cannot reach the

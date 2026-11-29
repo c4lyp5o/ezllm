@@ -57,3 +57,22 @@ func TestUnsupportedOutputLimitFailsOverWithoutParking(t *testing.T) {
 		t.Fatalf("unexpected cooldown: %+v", cos)
 	}
 }
+
+// A text-only hop (Antigravity) refuses an image part with
+// chat_content_unsupported: the combo must move to a hop that takes images.
+func TestContentRefusalFailsOverWithoutParking(t *testing.T) {
+	refused := upstub(t, http.StatusBadRequest, `{"error":{"code":"chat_content_unsupported","message":"agy-bridge: content part type \"image_url\" is not supported"}}`)
+	defer refused.Close()
+	good := upstub(t, http.StatusOK, `{"ok":true,"model":"capable"}`)
+	defer good.Close()
+	d := newDispatcher()
+	req, body := reqWithBody(`{"model":"day","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`)
+	rec := httptest.NewRecorder()
+	_, _, err := d.ForwardCandidates(context.Background(), rec, req, []Route{textRoute(refused.URL, "day"), textRoute(good.URL, "capable")}, body)
+	if err != nil || rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "capable") {
+		t.Fatalf("result = %d %s, %v — a content refusal must fail over", rec.Code, rec.Body.String(), err)
+	}
+	if cos := d.Cooldowns(); len(cos) != 0 {
+		t.Fatalf("unexpected cooldown: %+v", cos)
+	}
+}

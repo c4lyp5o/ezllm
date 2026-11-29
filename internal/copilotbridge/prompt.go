@@ -105,10 +105,10 @@ func ParseRequest(body []byte) (Request, error) {
 			Msg: "legacy function calling is not supported on this Copilot hop"}
 	}
 	if in.N != nil && *in.N > 1 {
-		return Request{}, Unsupported{Code: "invalid_request", Msg: "n > 1 is not supported on this Copilot hop"}
+		return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "n > 1 is not supported on this Copilot hop"}
 	}
 	if in.ResponseFormat != nil && in.ResponseFormat.Type != "" && in.ResponseFormat.Type != "text" {
-		return Request{}, Unsupported{Code: "protocol_unsupported",
+		return Request{}, Unsupported{Code: "chat_parameter_unsupported",
 			Msg: "response_format " + in.ResponseFormat.Type + " is not supported on this Copilot hop"}
 	}
 

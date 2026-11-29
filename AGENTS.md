@@ -15,7 +15,10 @@ compression, a SQLite usage ledger, and an embedded operator dashboard
 
 1. Read [README.md](README.md) for the product shape, then
    [EXPLORING.md](EXPLORING.md) for the code tour (reading order, invariants,
-   per-milestone landmarks).
+   per-milestone landmarks). Working on one part? [SECTIONS.md](SECTIONS.md)
+   maps the app into 15 sections, each with its code, start files, check
+   command, docs and what must not break — read your section, not the repo.
+   Keep it current when you add, move or rename files.
 2. Run `make test-short` before work. This is the local functional gate; CI
    separately runs formatting, vet, the full suite, cross-builds and web build.
 3. Design decisions live in `docs/design/`, operation in `docs/*-runbook.md`;

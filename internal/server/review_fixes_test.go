@@ -279,7 +279,9 @@ func TestComboPatchStickyIdleZero(t *testing.T) {
 func TestTokenListCarriesBucketUse(t *testing.T) {
 	h := newHarness(t, func(http.ResponseWriter, *http.Request) {})
 	ctx := context.Background()
-	bucket := store.CountBucket(time.Now(), "monthly", time.Local)
+	// The harness sets no operator zone, so the server buckets in UTC; the
+	// box clock's zone would name another month on the 1st before UTC midnight.
+	bucket := store.CountBucket(time.Now(), "monthly", time.UTC)
 	if _, err := h.db.Writer().ExecContext(ctx,
 		`UPDATE client_tokens SET cap_tokens=100, cap_window='monthly' WHERE name='my-app'`); err != nil {
 		t.Fatal(err)

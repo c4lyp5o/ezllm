@@ -138,7 +138,10 @@ func (d *Dispatcher) streamCopyTap(ctx context.Context, w http.ResponseWriter, r
 		}
 		if rerr == io.EOF {
 			if requireTerminal && !tapper.terminal {
-				return ttft, tapper, firstPayload, errors.New("upstream stream ended without a terminal event")
+				err := errors.New("upstream stream ended without a terminal event")
+				writeStreamErrorFrame(w, surface, err.Error())
+				flush()
+				return ttft, tapper, firstPayload, err
 			}
 			return ttft, tapper, firstPayload, nil
 		}

@@ -142,3 +142,30 @@ func TestDropAfterDoneIsNotTruncation(t *testing.T) {
 		t.Fatalf("body must end at [DONE]: %q", got)
 	}
 }
+
+// An upstream that sends its own error event and then drops already told the
+// client why. The stream is still truncated in the ledger, but the proxy adds
+// no second, vaguer error frame after the upstream's.
+func TestDropAfterUpstreamErrorAddsNoSecondFrame(t *testing.T) {
+	const upstreamErr = "data: {\"error\":{\"message\":\"overloaded\",\"type\":\"server_error\"}}\n\n"
+	base := dropAfterUpstream(t, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"+upstreamErr)
+	client := &http.Client{Timeout: 5 * time.Second}
+	d := NewDispatcher(client, provider.NewRegistry(client))
+	rt := testRoute(base, provider.SurfaceChat)
+
+	body := []byte(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	req, _ := reqWithBody(string(body))
+	resp, res, start, err := d.attempt(context.Background(), req, rt, body, nil)
+	if err != nil {
+		t.Fatalf("attempt: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	res2, _ := d.commit(context.Background(), rec, resp, rt, res, start)
+
+	if res2.StreamOutcome != StreamOutcomeTruncated {
+		t.Fatalf("StreamOutcome = %q, want truncated", res2.StreamOutcome)
+	}
+	if got := rec.Body.String(); !strings.HasSuffix(got, upstreamErr) {
+		t.Fatalf("body must end at the upstream's error event: %q", got)
+	}
+}

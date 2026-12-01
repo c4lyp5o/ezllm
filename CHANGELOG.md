@@ -4,6 +4,32 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.3.1 — Bug fixes
+
+Fixes found by checking the app one section at a time. Nothing to do before you
+upgrade: the database stays at schema 39 and no setting changes.
+
+- **Finished answers count as finished.** Some upstreams keep the connection open after
+  the last event of a stream. ezllm read the client's hang-up as a cut stream, recorded
+  the call as truncated and sent an error after the answer. A stream that reached its
+  last event is now completed, and the provider gets the credit.
+- **A cut stream says so.** When an upstream stream ends before its last event, the
+  client now gets an error event in its own format instead of a silent end. When the
+  upstream already sent its own error, ezllm adds nothing after it.
+- **Cut translated streams are recorded as truncated**, not failed, the same as a cut
+  native stream.
+- **Subscription bridges fail over.** A valid request a bridge's CLI cannot carry
+  (`n` above 1, a `response_format` it lacks, an image or audio part on a text-only hop,
+  a tool that is not a function) used to reach the client as a 400 with hops left. It
+  now moves to the next hop. A malformed request still gets the 400.
+- **Rate-limit refusals give a time that works.** After the limit was lowered, the
+  "retry after" time could still be refused. It now names the moment a retry fits.
+- **Rule refusals say "not available right now" once**, not twice.
+- **Gemini:** a model turn that holds only thinking is dropped, instead of becoming an
+  empty assistant message that chat providers refuse.
+- **Combos:** saving a combo through the API without `notes` no longer erases them.
+- **Dashboard:** a balance a fraction of a cent below zero shows `$0.00`, not `-$0.00`.
+
 ## v2.3.0 — Get started, the Gemini API, ledger retention, early warnings, a new Neighbourhood
 
 A fresh ezllm now walks you to a working request in three steps, and the dashboard uses

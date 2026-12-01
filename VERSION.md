@@ -11,7 +11,22 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.3.0**
+**Current: v2.3.1**
+
+## v2.3.1 — 2026-12-01
+
+Fixes only, found in a section-by-section bug sweep. No schema change (still v39), no
+config change.
+
+- **Streams:** an answer that reached its last event counts as completed even when the
+  upstream holds the socket open; a stream cut before its last event tells the client
+  with an error event; a translated stream cut mid-answer is recorded as truncated.
+- **Failover:** a bridge that cannot carry a valid request (`n` > 1, an unsupported
+  `response_format`, an image on a text-only hop, a non-function tool) passes it to the
+  next hop instead of handing the client a 400.
+- **Rate limits:** a refusal names the time a retry will actually fit.
+- **Admin:** a combo PATCH that leaves out `notes` keeps them.
+- **Dashboard:** a tiny overdraft shows `$0.00`, not `-$0.00`.
 
 ## v2.3.0 — 2026-11-27
 

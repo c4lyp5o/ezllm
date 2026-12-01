@@ -167,7 +167,7 @@ func TestExpiredReservationsPrunedAtMostOncePerInterval(t *testing.T) {
 	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	expired := func() {
 		t.Helper()
-		bucket := CountBucket(time.Now(), "daily", time.Local)
+		bucket := CountBucket(time.Now(), "daily", db.usageLocation())
 		if _, err := db.w.Exec(`INSERT INTO client_budget_reservations (client, bucket, tokens, created_at, expires_at)
 VALUES ('sweep-key', ?, 90, ?, ?)`, bucket, past, past); err != nil {
 			t.Fatal(err)

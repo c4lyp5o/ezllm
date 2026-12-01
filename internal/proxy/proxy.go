@@ -68,6 +68,9 @@ type UsageTapper struct {
 	event     []byte
 	skipEvent bool
 	terminal  bool
+	// errored: the upstream sent its own error event. The client already
+	// holds that reason, so the proxy adds no second error frame after it.
+	errored bool
 	// responseID is the Responses wire's response id (response.created), so
 	// a later request naming it as previous_response_id joins the same turn.
 	responseID string
@@ -123,6 +126,7 @@ func (t *UsageTapper) observePayload(line []byte) {
 			} `json:"response"`
 		}
 		if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &event) == nil {
+			t.errored = t.errored || event.Type == "error"
 			switch t.surface {
 			case provider.SurfaceAnthropic:
 				t.terminal = t.terminal || event.Type == "message_stop"
@@ -132,6 +136,14 @@ func (t *UsageTapper) observePayload(line []byte) {
 					t.responseID = event.Response.ID
 				}
 			}
+		}
+	}
+	if t.surface == provider.SurfaceChat && !t.errored && bytes.Contains(line, []byte(`"error"`)) {
+		var event struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &event) == nil {
+			t.errored = len(event.Error) > 0 && string(event.Error) != "null"
 		}
 	}
 	if u := sseUsageRaw(line, t.surface); u != nil {

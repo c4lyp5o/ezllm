@@ -139,8 +139,10 @@ func (d *Dispatcher) streamCopyTap(ctx context.Context, w http.ResponseWriter, r
 		if rerr == io.EOF {
 			if requireTerminal && !tapper.terminal {
 				err := errors.New("upstream stream ended without a terminal event")
-				writeStreamErrorFrame(w, surface, err.Error())
-				flush()
+				if !tapper.errored {
+					writeStreamErrorFrame(w, surface, err.Error())
+					flush()
+				}
 				return ttft, tapper, firstPayload, err
 			}
 			return ttft, tapper, firstPayload, nil
@@ -156,8 +158,11 @@ func (d *Dispatcher) streamCopyTap(ctx context.Context, w http.ResponseWriter, r
 		// The upstream died mid-stream. The 200 is already committed, so the
 		// only honest signal left is a terminal SSE error frame in the
 		// client's dialect — otherwise the client is left with a silent EOF.
-		writeStreamErrorFrame(w, surface, "upstream connection lost")
-		flush()
+		// An upstream that already sent its own error event said why.
+		if !tapper.errored {
+			writeStreamErrorFrame(w, surface, "upstream connection lost")
+			flush()
+		}
 		return ttft, tapper, firstPayload, fmt.Errorf("upstream read: %w", rerr)
 	}
 }

@@ -138,15 +138,31 @@ func (d *Dispatcher) streamCopyTap(ctx context.Context, w http.ResponseWriter, r
 		}
 		if rerr == io.EOF {
 			if requireTerminal && !tapper.terminal {
-				return ttft, tapper, firstPayload, errors.New("upstream stream ended without a terminal event")
+				err := errors.New("upstream stream ended without a terminal event")
+				if !tapper.errored {
+					writeStreamErrorFrame(w, surface, err.Error())
+					flush()
+				}
+				return ttft, tapper, firstPayload, err
 			}
+			return ttft, tapper, firstPayload, nil
+		}
+		// The terminal event ([DONE], message_stop, response.completed) was
+		// already written: the client holds the whole answer. Some upstreams
+		// keep the connection open after it, and the caller hangs up first;
+		// that read error is not a truncation, and an error frame after the
+		// terminal would be garbage to the client.
+		if tapper.terminal {
 			return ttft, tapper, firstPayload, nil
 		}
 		// The upstream died mid-stream. The 200 is already committed, so the
 		// only honest signal left is a terminal SSE error frame in the
 		// client's dialect — otherwise the client is left with a silent EOF.
-		writeStreamErrorFrame(w, surface, "upstream connection lost")
-		flush()
+		// An upstream that already sent its own error event said why.
+		if !tapper.errored {
+			writeStreamErrorFrame(w, surface, "upstream connection lost")
+			flush()
+		}
 		return ttft, tapper, firstPayload, fmt.Errorf("upstream read: %w", rerr)
 	}
 }

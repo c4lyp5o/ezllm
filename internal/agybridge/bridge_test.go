@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -390,5 +391,25 @@ func TestServerErrorAfterGenerationCarriesUsage(t *testing.T) {
 	resp.Body.Close()
 	if strings.Contains(string(body), `"usage"`) {
 		t.Fatalf("error without generation invented usage: %s", body)
+	}
+}
+
+// What the CLI cannot carry is a fact about this hop, coded so a combo fails
+// over (proxy refusesTools); a malformed body stays invalid_request.
+func TestParseRequestCodesHopLimitsForFailover(t *testing.T) {
+	cases := map[string]struct{ body, code string }{
+		"n=2":         {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"json schema": {`{"model":"m","response_format":{"type":"json_schema","json_schema":{"name":"r","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"bad format":  {`{"model":"m","response_format":{"type":"xml"},"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"image part":  {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`, "chat_content_unsupported"},
+		"no model":    {`{"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"not json":    {`{`, "invalid_request"},
+	}
+	for name, tc := range cases {
+		_, err := parseRequest([]byte(tc.body), false)
+		var u Unsupported
+		if !errors.As(err, &u) || u.Code != tc.code {
+			t.Errorf("%s: err = %v (code %q), want code %q", name, err, u.Code, tc.code)
+		}
 	}
 }

@@ -205,14 +205,25 @@ func TestSeedKeepsOrderRegardlessOfInputOrder(t *testing.T) {
 	oldest := c.Now().Add(-55 * time.Second)
 	l.Seed(1, []time.Time{newest, oldest}) // deliberately out of order
 
-	// Two seeded hits against a budget of 1: already spent, and the reported
-	// release time must come from the OLDEST hit, not the order they arrived in.
+	// Two seeded hits against a budget of 1: already spent. A request fits
+	// only once both have left the window, so the release time is the NEWEST
+	// hit's expiry. (This once asserted the oldest's, which still left one hit
+	// in the window and refused the retry it promised.) Unsorted, the hits
+	// would name the wrong one, so the order is still checked.
 	ok, next := l.Allow(1, 1, window)
 	if ok {
 		t.Fatal("window seeded with two hits must be spent at limit 1")
 	}
-	if !next.Equal(oldest.Add(window)) {
-		t.Errorf("nextAllowed = %v, want %v — the OLDEST hit governs", next, oldest.Add(window))
+	if !next.Equal(newest.Add(window)) {
+		t.Errorf("nextAllowed = %v, want %v — both hits must expire", next, newest.Add(window))
+	}
+	c.Advance(next.Sub(c.Now()) - time.Second)
+	if ok, _ := l.Allow(1, 1, window); ok {
+		t.Error("allowed a second before the reported release time")
+	}
+	c.Advance(time.Second)
+	if ok, _ := l.Allow(1, 1, window); !ok {
+		t.Error("refused at the reported release time")
 	}
 }
 
@@ -288,5 +299,28 @@ func TestSnapshotIgnoresExpiredHits(t *testing.T) {
 	}
 	if !next.After(c.Now()) {
 		t.Fatalf("next free %s is not in the future (now %s)", next, c.Now())
+	}
+}
+
+// With more hits than the limit (the limit was lowered), the refusal's
+// next-allowed time is when the request would actually fit, not when the
+// oldest hit expires: freeing one of ten slots under a limit of 3 still refuses.
+func TestNextAllowedAfterLimitIsLowered(t *testing.T) {
+	c := newClock()
+	l := New(c.Now)
+	window := time.Minute
+	for i := 0; i < 10; i++ {
+		if ok, _ := l.Allow(1, 10, window); !ok {
+			t.Fatalf("hit %d refused under limit 10", i)
+		}
+		c.Advance(time.Second)
+	}
+	ok, next := l.Allow(1, 3, window)
+	if ok {
+		t.Fatal("ten hits under a limit of 3 must refuse")
+	}
+	c.Advance(next.Sub(c.Now()))
+	if ok, _ := l.Allow(1, 3, window); !ok {
+		t.Fatalf("refused again at the promised next-allowed time %s", next.Format(time.RFC3339))
 	}
 }

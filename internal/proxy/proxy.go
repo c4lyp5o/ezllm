@@ -68,6 +68,9 @@ type UsageTapper struct {
 	event     []byte
 	skipEvent bool
 	terminal  bool
+	// errored: the upstream sent its own error event. The client already
+	// holds that reason, so the proxy adds no second error frame after it.
+	errored bool
 	// responseID is the Responses wire's response id (response.created), so
 	// a later request naming it as previous_response_id joins the same turn.
 	responseID string
@@ -123,6 +126,7 @@ func (t *UsageTapper) observePayload(line []byte) {
 			} `json:"response"`
 		}
 		if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &event) == nil {
+			t.errored = t.errored || event.Type == "error"
 			switch t.surface {
 			case provider.SurfaceAnthropic:
 				t.terminal = t.terminal || event.Type == "message_stop"
@@ -132,6 +136,14 @@ func (t *UsageTapper) observePayload(line []byte) {
 					t.responseID = event.Response.ID
 				}
 			}
+		}
+	}
+	if t.surface == provider.SurfaceChat && !t.errored && bytes.Contains(line, []byte(`"error"`)) {
+		var event struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:"))), &event) == nil {
+			t.errored = len(event.Error) > 0 && string(event.Error) != "null"
 		}
 	}
 	if u := sseUsageRaw(line, t.surface); u != nil {
@@ -333,6 +345,10 @@ type Result struct {
 	// Empty for native streams and for a stream the client abandoned before
 	// its terminal (client disconnects say nothing about the hop).
 	StreamOutcome string
+	// StreamTerminal: the stream's terminal event ([DONE], message_stop,
+	// response.completed) reached the client, so a hang-up after it is not
+	// a cut answer.
+	StreamTerminal bool
 }
 
 // Stream-delivery outcomes, in the vocabulary the ledger and hop-health read.
@@ -743,6 +759,7 @@ func (d *Dispatcher) commit(ctx context.Context, w http.ResponseWriter, resp *ht
 		res.Committed = true
 		ttft, tap, first, copyErr := d.streamCopyTap(ctx, w, resp, rt.Surface, tapConvention(rt, cross), start, !cross && resp.StatusCode < 400)
 		res.TTFTms = msAtLeastOne(ttft)
+		res.StreamTerminal = tap.terminal
 		if sourceTap != nil {
 			res.Usage = sourceTap.Usage()
 		} else if usage := tap.Usage(); usage != nil {

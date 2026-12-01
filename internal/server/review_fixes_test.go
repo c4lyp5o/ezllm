@@ -279,7 +279,9 @@ func TestComboPatchStickyIdleZero(t *testing.T) {
 func TestTokenListCarriesBucketUse(t *testing.T) {
 	h := newHarness(t, func(http.ResponseWriter, *http.Request) {})
 	ctx := context.Background()
-	bucket := store.CountBucket(time.Now(), "monthly", time.Local)
+	// The harness sets no operator zone, so the server buckets in UTC; the
+	// box clock's zone would name another month on the 1st before UTC midnight.
+	bucket := store.CountBucket(time.Now(), "monthly", time.UTC)
 	if _, err := h.db.Writer().ExecContext(ctx,
 		`UPDATE client_tokens SET cap_tokens=100, cap_window='monthly' WHERE name='my-app'`); err != nil {
 		t.Fatal(err)
@@ -307,5 +309,47 @@ func TestTokenListCarriesBucketUse(t *testing.T) {
 				t.Fatalf("%v has cap_used without a cap", tok["name"])
 			}
 		}
+	}
+}
+
+// A combo PATCH that leaves out notes keeps them; sending "" clears them.
+func TestComboPatchKeepsNotes(t *testing.T) {
+	h := newHarness(t, (&fakeUpstream{models: []string{"m"}}).handler())
+	acct := seededAccount(t, h)
+	code, resp := jsonDo(t, h, "POST", "/admin/combos", "tok-admin", map[string]any{
+		"name": "noted", "strategy": "failover", "notes": "for the night shift",
+		"hops": []any{map[string]any{"account_id": acct, "model_id": "m", "weight": 1}},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %s", code, resp)
+	}
+	id := int64(mustJSON(t, resp)["id"].(float64))
+	notes := func() string {
+		combos, err := h.db.ListCombos(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range combos {
+			if c.ID == id {
+				return c.Notes
+			}
+		}
+		t.Fatal("combo gone")
+		return ""
+	}
+	if got := notes(); got != "for the night shift" {
+		t.Fatalf("notes after create = %q", got)
+	}
+	if code, resp = jsonDo(t, h, "PATCH", fmt.Sprintf("/admin/combos/%d", id), "tok-admin", map[string]any{"enabled": false}); code != http.StatusOK {
+		t.Fatalf("patch enabled: %d %s", code, resp)
+	}
+	if got := notes(); got != "for the night shift" {
+		t.Fatalf("notes = %q after a PATCH without them, want them kept", got)
+	}
+	if code, resp = jsonDo(t, h, "PATCH", fmt.Sprintf("/admin/combos/%d", id), "tok-admin", map[string]any{"notes": ""}); code != http.StatusOK {
+		t.Fatalf("patch notes: %d %s", code, resp)
+	}
+	if got := notes(); got != "" {
+		t.Fatalf("notes = %q after PATCH \"\", want cleared", got)
 	}
 }

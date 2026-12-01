@@ -27,6 +27,13 @@ import (
 // client reads the event, then gets an unexpected EOF from the body reader.
 func dropMidStreamUpstream(t *testing.T) string {
 	t.Helper()
+	return dropAfterUpstream(t, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")
+}
+
+// dropAfterUpstream sends events as one chunk of a chunked SSE response, then
+// closes the connection without the terminating zero-length chunk.
+func dropAfterUpstream(t *testing.T, event string) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -46,7 +53,6 @@ func dropMidStreamUpstream(t *testing.T) string {
 						"Content-Type: text/event-stream\r\n" +
 						"Transfer-Encoding: chunked\r\n" +
 						"\r\n"))
-				event := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"
 				_, _ = c.Write([]byte(strings.ToUpper(strings.TrimSpace(
 					// hex chunk length
 					hex(len(event)))) + "\r\n"))
@@ -97,5 +103,69 @@ func TestMidStreamDropWritesTerminalErrorFrame(t *testing.T) {
 	// The partial event must still have been forwarded.
 	if !strings.Contains(got, `"content":"hi"`) {
 		t.Fatalf("partial event not forwarded: %q", got)
+	}
+}
+
+// An upstream that sends [DONE] and then drops (or keeps the socket open until
+// the caller hangs up, measured on tokenrouter: ~2,000 rows a week) delivered
+// the whole answer. It must not be recorded as truncated, and no error frame
+// may follow the terminal.
+func TestDropAfterDoneIsNotTruncation(t *testing.T) {
+	base := dropAfterUpstream(t,
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"+
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\n"+
+			"data: [DONE]\n\n")
+	client := &http.Client{Timeout: 5 * time.Second}
+	d := NewDispatcher(client, provider.NewRegistry(client))
+	rt := testRoute(base, provider.SurfaceChat)
+
+	body := []byte(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	req, _ := reqWithBody(string(body))
+	resp, res, start, err := d.attempt(context.Background(), req, rt, body, nil)
+	if err != nil {
+		t.Fatalf("attempt: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	res2, _ := d.commit(context.Background(), rec, resp, rt, res, start)
+
+	if res2.Err != "" {
+		t.Fatalf("a stream that delivered [DONE] recorded err %q", res2.Err)
+	}
+	if !res2.StreamTerminal || !res2.StreamCompleted() {
+		t.Fatalf("StreamTerminal=%v StreamOutcome=%q, want terminal and completed", res2.StreamTerminal, res2.StreamOutcome)
+	}
+	got := rec.Body.String()
+	if strings.Contains(got, "upstream connection lost") {
+		t.Fatalf("error frame written after [DONE]: %q", got)
+	}
+	if !strings.HasSuffix(got, "data: [DONE]\n\n") {
+		t.Fatalf("body must end at [DONE]: %q", got)
+	}
+}
+
+// An upstream that sends its own error event and then drops already told the
+// client why. The stream is still truncated in the ledger, but the proxy adds
+// no second, vaguer error frame after the upstream's.
+func TestDropAfterUpstreamErrorAddsNoSecondFrame(t *testing.T) {
+	const upstreamErr = "data: {\"error\":{\"message\":\"overloaded\",\"type\":\"server_error\"}}\n\n"
+	base := dropAfterUpstream(t, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"+upstreamErr)
+	client := &http.Client{Timeout: 5 * time.Second}
+	d := NewDispatcher(client, provider.NewRegistry(client))
+	rt := testRoute(base, provider.SurfaceChat)
+
+	body := []byte(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	req, _ := reqWithBody(string(body))
+	resp, res, start, err := d.attempt(context.Background(), req, rt, body, nil)
+	if err != nil {
+		t.Fatalf("attempt: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	res2, _ := d.commit(context.Background(), rec, resp, rt, res, start)
+
+	if res2.StreamOutcome != StreamOutcomeTruncated {
+		t.Fatalf("StreamOutcome = %q, want truncated", res2.StreamOutcome)
+	}
+	if got := rec.Body.String(); !strings.HasSuffix(got, upstreamErr) {
+		t.Fatalf("body must end at the upstream's error event: %q", got)
 	}
 }

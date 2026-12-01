@@ -176,10 +176,10 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "model is required"}
 	}
 	if present(cr.Functions) {
-		return Request{}, Unsupported{Code: "invalid_request", Msg: "the legacy functions field is not supported; send tools"}
+		return Request{}, Unsupported{Code: "chat_tools_unsupported", Msg: "the legacy functions field is not supported; send tools"}
 	}
 	if cr.N != nil && *cr.N != 1 {
-		return Request{}, Unsupported{Code: "invalid_request", Msg: "n must be 1: the subscription generates one choice per turn"}
+		return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "n must be 1: the subscription generates one choice per turn"}
 	}
 	if len(cr.Messages) == 0 {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
@@ -315,8 +315,12 @@ func parseTools(req *Request, cr chatRequest) error {
 		return nil
 	}
 	for _, t := range tools {
-		if t.Type != "function" || t.Function.Name == "" {
-			return Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("tool type %q is not supported: only function tools pass through", t.Type)}
+		if t.Type != "function" {
+			// Another provider may run this tool type: fail over, not a bad request.
+			return Unsupported{Code: "chat_tools_unsupported", Msg: fmt.Sprintf("tool type %q is not supported: only function tools pass through", t.Type)}
+		}
+		if t.Function.Name == "" {
+			return Unsupported{Code: "invalid_request", Msg: "a function tool needs a name"}
 		}
 		params := t.Function.Parameters
 		if !present(params) {
@@ -423,7 +427,7 @@ func contentText(raw json.RawMessage) (string, []string, error) {
 			}
 			images = append(images, p.ImageURL.URL)
 		default:
-			return "", nil, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("content part type %q is not supported", p.Type)}
+			return "", nil, Unsupported{Code: "chat_content_unsupported", Msg: fmt.Sprintf("content part type %q is not supported", p.Type)}
 		}
 	}
 	return strings.Join(texts, "\n"), images, nil

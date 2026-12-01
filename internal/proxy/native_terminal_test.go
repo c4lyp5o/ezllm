@@ -18,14 +18,20 @@ func TestNativeStreamRequiresTerminalEvent(t *testing.T) {
 		surface  provider.Surface
 		body     string
 		complete bool
+		error    string
 	}{
-		{"chat cut", provider.SurfaceChat, "data: {\"choices\":[]}\n\n", false},
-		{"chat done", provider.SurfaceChat, "data: [DONE]\n\n", true},
-		{"messages cut", provider.SurfaceAnthropic, "data: {\"type\":\"message_delta\"}\n\n", false},
-		{"messages stop", provider.SurfaceAnthropic, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", true},
-		{"responses completed", provider.SurfaceResponses, "data: {\"type\":\"response.completed\"}\n\n", true},
-		{"responses incomplete", provider.SurfaceResponses, "data: {\"type\":\"response.incomplete\"}\n\n", true},
-		{"responses cut", provider.SurfaceResponses, "data: {\"type\":\"response.output_text.delta\"}\n\n", false},
+		{"chat cut", provider.SurfaceChat, "data: {\"choices\":[]}\n\n", false, "\n\ndata: {\"error\":{\"type\":\"server_error\",\"message\":\"upstream stream ended without a terminal event\"}}\n\n"},
+		{"chat done", provider.SurfaceChat, "data: [DONE]\n\n", true, ""},
+		{"messages cut", provider.SurfaceAnthropic, "data: {\"type\":\"message_delta\"}\n\n", false, "\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"upstream stream ended without a terminal event\"}}\n\n"},
+		{"messages stop", provider.SurfaceAnthropic, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", true, ""},
+		{"responses completed", provider.SurfaceResponses, "data: {\"type\":\"response.completed\"}\n\n", true, ""},
+		{"responses incomplete", provider.SurfaceResponses, "data: {\"type\":\"response.incomplete\"}\n\n", true, ""},
+		{"responses cut", provider.SurfaceResponses, "data: {\"type\":\"response.output_text.delta\"}\n\n", false, "\n\nevent: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"upstream stream ended without a terminal event\"}\n\n"},
+		{"chat upstream error", provider.SurfaceChat, "data: {\"error\":{\"message\":\"overloaded\"}}\n\n", false, ""},
+		{"messages upstream error", provider.SurfaceAnthropic, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n", false, ""},
+		{"responses upstream error", provider.SurfaceResponses, "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"boom\"}\n\n", false, ""},
+		{"chat error null", provider.SurfaceChat, "data: {\"error\":null,\"choices\":[]}\n\n", false, "\n\ndata: {\"error\":{\"type\":\"server_error\",\"message\":\"upstream stream ended without a terminal event\"}}\n\n"},
+		{"chat partial line", provider.SurfaceChat, "data: {\"choices\":", false, "\n\ndata: {\"error\":{\"type\":\"server_error\",\"message\":\"upstream stream ended without a terminal event\"}}\n\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,7 +42,7 @@ func TestNativeStreamRequiresTerminalEvent(t *testing.T) {
 			if (err == nil) != tc.complete {
 				t.Fatalf("error = %v, complete = %v", err, tc.complete)
 			}
-			if rec.Body.String() != tc.body {
+			if rec.Body.String() != tc.body+tc.error {
 				t.Fatalf("stream changed: %q", rec.Body.String())
 			}
 		})
@@ -59,6 +65,9 @@ func TestNativeCleanEOFCutMarksDispatchTruncated(t *testing.T) {
 	}
 	if res.StreamOutcome != StreamOutcomeTruncated {
 		t.Fatalf("stream outcome = %q, want truncated", res.StreamOutcome)
+	}
+	if !strings.Contains(rec.Body.String(), `"message":"upstream stream ended without a terminal event"`) {
+		t.Fatalf("missing client error event: %q", rec.Body.String())
 	}
 }
 

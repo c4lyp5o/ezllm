@@ -304,3 +304,27 @@ func TestGeminiModelsAndCountTokens(t *testing.T) {
 		t.Fatalf("countTokens: %d %s", code, body)
 	}
 }
+
+// A model turn holding only thoughts must not become an assistant message with
+// neither content nor tool calls: chat providers refuse that with a 400.
+func TestGeminiThoughtOnlyTurnIsDropped(t *testing.T) {
+	g := geminiRequest{Contents: []geminiContent{
+		{Role: "user", Parts: []geminiPart{{Text: "hi"}}},
+		{Role: "model", Parts: []geminiPart{{Text: "thinking it over", Thought: true}}},
+		{Role: "user", Parts: []geminiPart{{Text: "well?"}}},
+	}}
+	body, _, err := geminiToChat("m", g, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := body["messages"].([]any)
+	for _, m := range msgs {
+		mm := m.(map[string]any)
+		if mm["role"] == "assistant" && mm["content"] == nil && mm["tool_calls"] == nil {
+			t.Fatalf("empty assistant message sent: %v", msgs)
+		}
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %d, want the two user turns: %v", len(msgs), msgs)
+	}
+}

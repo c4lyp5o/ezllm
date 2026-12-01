@@ -219,6 +219,11 @@ func streamOutcomeLabel(res proxy.Result, clientGone bool) string {
 		return store.StreamOutcomeNone
 	}
 	switch {
+	case res.StreamTerminal && res.StreamCompleted():
+		// The client received the terminal event, so it holds the whole
+		// answer; hanging up after it (before the upstream closed) is not
+		// a cut stream.
+		return store.StreamOutcomeCompleted
 	case clientGone:
 		return store.StreamOutcomeClientGone
 	case res.StreamOutcome == proxy.StreamOutcomeFailed:

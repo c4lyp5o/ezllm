@@ -196,6 +196,7 @@ func TestDispatchDeadlineDoesNotTruncateStream(t *testing.T) {
 			fl.Flush()
 			time.Sleep(30 * time.Millisecond)
 		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
 	}))
 	defer srv.Close()
 	d := newDispatcher()
@@ -212,8 +213,11 @@ func TestDispatchDeadlineDoesNotTruncateStream(t *testing.T) {
 	if res.Status != http.StatusOK {
 		t.Fatalf("status = %d", res.Status)
 	}
-	if n := strings.Count(rec.Body.String(), "data:"); n != 6 {
+	if n := strings.Count(rec.Body.String(), "data: {\"chunk\":true}"); n != 6 {
 		t.Errorf("stream delivered %d of 6 chunks — the selection deadline truncated a live stream", n)
+	}
+	if !strings.HasSuffix(rec.Body.String(), "data: [DONE]\n\n") {
+		t.Errorf("stream did not end cleanly: %q", rec.Body.String())
 	}
 }
 

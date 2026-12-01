@@ -3,6 +3,7 @@ package codexbridge
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 var errUnpairedNativeHistory = errors.New("conversation has incomplete tool-call relationships")
@@ -123,7 +124,7 @@ func nativeUserInput(raw json.RawMessage) ([]UserInput, error) {
 			}
 			result = append(result, UserInput{Type: "image", URL: p.ImageURL.URL})
 		default:
-			return nil, Unsupported{Code: "invalid_request", Msg: "unsupported native history content type"}
+			return nil, Unsupported{Code: "chat_content_unsupported", Msg: fmt.Sprintf("content part type %q is not supported", p.Type)}
 		}
 	}
 	return result, nil

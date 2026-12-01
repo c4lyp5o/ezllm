@@ -112,7 +112,11 @@ func (l *Limiter) Allow(accountID, limit int64, window time.Duration) (allowed b
 	}
 
 	if int64(len(a.hits)) >= limit {
-		return false, a.hits[0].Add(window)
+		// The next request fits when the window holds limit-1 hits. With
+		// more hits than the limit (the limit was lowered, or Seed replayed
+		// the ledger) that is not when the oldest expires but when the hit
+		// at len-limit does; hits[0] told the client to retry too early.
+		return false, a.hits[len(a.hits)-int(limit)].Add(window)
 	}
 	a.hits = append(a.hits, now)
 	return true, time.Time{}

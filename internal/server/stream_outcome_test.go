@@ -34,6 +34,10 @@ func TestStreamOutcomeLabelPrecedence(t *testing.T) {
 		// The artefact class: the copy error is the SYMPTOM of the hang-up, so
 		// client_gone must win and keep the hop's rate clean.
 		{"caller hung up mid-body", proxy.Result{Stream: true, StreamOutcome: proxy.StreamOutcomeTruncated}, true, store.StreamOutcomeClientGone},
+		// Hanging up after the terminal event: the caller holds the whole
+		// answer, so the row is a completed stream, not client_gone.
+		{"caller hung up after the terminal", proxy.Result{Stream: true, StreamTerminal: true}, true, store.StreamOutcomeCompleted},
+		{"terminal then late error frame", proxy.Result{Stream: true, StreamTerminal: true, StreamOutcome: proxy.StreamOutcomeFailed}, false, store.StreamOutcomeFailed},
 		{"caller hung up on a failed stream", proxy.Result{Stream: true, StreamOutcome: proxy.StreamOutcomeFailed}, true, store.StreamOutcomeClientGone},
 	}
 	for _, tc := range cases {

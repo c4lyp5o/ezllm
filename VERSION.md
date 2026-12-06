@@ -11,7 +11,15 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.3.1**
+**Current: v2.3.2**
+
+## v2.3.2 — 2026-12-06
+
+Dependency update. No schema change (still v39), no config change.
+
+- **Backend:** Go modules updated to their latest releases.
+- **Dashboard:** npm packages updated, including motion 15; the rebuilt `web/dist` is
+  embedded. Biome 2.6.10 is set up for `web/` (`npm run lint`), not yet enforced in CI.
 
 ## v2.3.1 — 2026-12-01
 

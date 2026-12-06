@@ -28,7 +28,7 @@ const page = await t.page(async (route, url) => {
   if (p === '/admin/chat') {
     const body = JSON.parse(req.postData() ?? '{}');
     posts.push({ body, headers: req.headers() });
-    if (mode === 'slow') await new Promise((r) => setTimeout(r, 4000));
+    if (mode === 'slow') await new Promise((r) => setTimeout(r, 10000)); // long enough that Stop is still there once it stops moving
     const reply = mode === 'long' ? long : `Answer ${posts.length}`;
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(reply, mode !== 'incomplete') });
     return true;
@@ -117,6 +117,14 @@ try {
   // A small wheel scroll is the reader too, not only a big jump.
   await page.getByRole('button', { name: /Jump to latest/ }).click();
   await page.getByRole('button', { name: /Jump to latest/ }).waitFor({ state: 'detached' });
+  // The chip leaves as soon as the column is near the bottom, while the smooth
+  // scroll is still moving; a wheel during it is cancelled out. Wait until it rests.
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[role=log][aria-label="Conversation 1"]');
+    const rest = el.scrollHeight - el.scrollTop - el.clientHeight < 2 && window.__restTop === el.scrollTop;
+    window.__restTop = el.scrollTop;
+    return rest;
+  }, null, { polling: 100, timeout: 5000 });
   const log = page.getByRole('log', { name: 'Conversation 1' });
   const lb = await log.boundingBox();
   await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2);

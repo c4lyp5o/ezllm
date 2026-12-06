@@ -61,7 +61,7 @@ git clone https://github.com/c4lyp5o/ezllm.git
 cd ezllm
 cp config.example.yaml config.yaml
 cp compose.example.yml compose.yml
-mkdir -p data
+mkdir -p ezllm-data
 docker compose up -d --no-build
 sleep 5
 docker compose logs ezllm
@@ -304,6 +304,14 @@ does nothing to your requests until then.
 
 Scheduled encrypted backups are off until you set them up:
 [recovery](docs/recovery-runbook.md).
+
+## Run behind a reverse proxy
+
+ezllm works behind any reverse proxy (Traefik, Caddy, nginx, a cloud load balancer) or none. Point the proxy at port 20129 of the container.
+
+- **HTTPS**: serve the dashboard over HTTPS. It carries the dashboard password and your client tokens.
+- **Client IP**: set `EZLLM_TRUSTED_PROXIES` to your proxy's address or subnet (for a proxy on the Docker network, its subnet, such as `172.18.0.0/16`). Without it, every sign-in attempt looks like it comes from the proxy, and five wrong guesses from anyone lock sign-in for everyone.
+- **Rate limits**: also rate-limit `/admin/login` and `/admin/setup` at the proxy.
 
 ## Configuration
 

@@ -1,21 +1,20 @@
-# Run ezllm in Docker. Copy this file and edit the copy; compose.yml is
-# gitignored, so your paths, hostnames and proxy labels stay out of the repo.
+# ezllm with Docker Compose. Copy this file and edit the copy; compose.yml is
+# gitignored, so your paths and settings stay out of the repo.
 #
 #   cp config.example.yaml config.yaml
 #   cp compose.example.yml compose.yml
 #   docker compose up -d
-#   docker logs ezllm              # first boot: the dashboard setup code
+#   docker compose logs ezllm      # first boot: the dashboard setup code
+#
+# It works behind any reverse proxy (Traefik, Caddy, nginx, a cloud load
+# balancer) or none: point the proxy at port 20129. README, "Run behind a
+# reverse proxy", covers HTTPS and client IPs.
 #
 # Every variable is listed below with its default; commented lines are
 # optional. The full reference is docs/environment.md.
-#
-# Both paths work: `build: .` compiles from source, or drop it and use
-# `image:` to pull the published GHCR build.
 services:
   ezllm:
     image: ghcr.io/c4lyp5o/ezllm:latest
-    build: .
-    container_name: ezllm
     restart: unless-stopped
 
     # Run as your own user so the database and the master key are yours.
@@ -24,7 +23,7 @@ services:
     ports:
       # Overridable for a second instance (staging, a test); give that copy of
       # this file its own data path below as well.
-      - "127.0.0.1:${EZLLM_PORT:-20129}:20129"
+      - "${EZLLM_PORT:-20129}:20129"
 
     environment:
       # ── server ──
@@ -130,7 +129,7 @@ services:
       - ./config.yaml:/app/config.yaml:ro
       # The ledger, master key and bridge tokens. Without it, a restart loses
       # everything.
-      - ./data:/data
+      - ./ezllm-data:/data
 
       # Optional backup storage (writable by the container user) and a
       # separately protected encryption-secret file; create both first.

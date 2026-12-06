@@ -99,3 +99,12 @@ export async function openAdvanced(page, id) {
   if (!(await fold.evaluate((d) => d.open))) await fold.locator("summary").click();
   await fold.locator("summary + div").waitFor();
 }
+
+// The dialog the user can act on. motion's AnimatePresence keeps a closing
+// dialog mounted for its exit animation and marks it `inert` (motion >= 15), but
+// Playwright's role locators still count it, so a bare getByRole('dialog') can
+// match the fading-out dialog too and trip strict mode.
+export const activeDialog = (page) => page.locator('[role=dialog]:not([inert] *)');
+
+// The page itself, without any dialog (dialogs are portalled outside #root).
+export const pageRoot = (page) => page.locator('#root');

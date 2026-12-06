@@ -125,15 +125,20 @@ function Scroller({ follow, label, children }: { follow: string; label: string; 
   // before that scroll event fires, the event reads as "up and far from the
   // bottom". That is not the reader, so it must not let go.
   // At the bottom always means following.
+  // A big jump with no input only counts as the reader when the content has
+  // not just changed size: a long answer settling (an exit animation collapsing
+  // a few hundred pixels) clamps the position by more than half a screen.
   const lastTop = useRef(0);
   const intent = useRef(0);
+  const resized = useRef(0);
   const noteIntent = () => { intent.current = performance.now(); };
   const measure = () => {
     const el = ref.current;
     if (!el) return;
+    const now = performance.now();
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
     const up = lastTop.current - el.scrollTop;
-    const byReader = performance.now() - intent.current < 500 || up > el.clientHeight / 2;
+    const byReader = now - intent.current < 500 || (up > el.clientHeight / 2 && now - resized.current > 100);
     if (near) { stuck.current = true; setAway(false); }
     else if (up > 1 && byReader) { stuck.current = false; setAway(true); }
     else if (up > 1 && stuck.current) el.scrollTop = el.scrollHeight;
@@ -144,6 +149,7 @@ function Scroller({ follow, label, children }: { follow: string; label: string; 
   // reader was at the bottom, and keep the "jump" chip honest either way.
   useLayoutEffect(() => {
     const el = ref.current;
+    resized.current = performance.now();
     if (el && stuck.current) el.scrollTop = el.scrollHeight;
     measure();
   }, [follow]);
@@ -158,6 +164,7 @@ function Scroller({ follow, label, children }: { follow: string; label: string; 
     if (!node || !ref.current || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       const el = ref.current;
+      resized.current = performance.now();
       if (el && stuck.current) el.scrollTop = el.scrollHeight;
       measure();
     });

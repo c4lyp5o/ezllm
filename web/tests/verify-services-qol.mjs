@@ -2,7 +2,7 @@
 // picker, Auto "test the pick", unsaved/discard, styled confirms (no native
 // dialogs), bulk "test all", deep link, and parallel catalog loading with a
 // broken provider. Runs against the built web/dist with fixtures (mockdash.mjs).
-import { start, json, account, check, finish } from './mockdash.mjs';
+import { start, json, account, check, finish, activeDialog } from './mockdash.mjs';
 
 const t = await start();
 const now = Date.now();
@@ -76,9 +76,9 @@ try {
   check('auto lists its verified models', (await img.getByText('Show verified models').count()) === 1);
   calls.length = 0;
   await img.getByRole('button', { name: 'Test the pick' }).click();
-  await page.getByRole('dialog').getByText(/Test mock\/model-b\?/).waitFor();
+  await activeDialog(page).getByText(/Test mock\/model-b\?/).waitFor();
   check('paid test asks in a styled dialog, not window.confirm', calls.length === 0);
-  await page.getByRole('dialog').getByRole('button', { name: 'Send test' }).click();
+  await activeDialog(page).getByRole('button', { name: 'Send test' }).click();
   await img.getByText('Endpoint test succeeded').waitFor();
   check('the pick is the model tested', calls.some((c) => /^POST \/admin\/services\/images_gen\/test .*"model":"mock\/model-b"/.test(c)), calls);
   check('the outcome stays on the card', (await img.getByText('Endpoint test succeeded').count()) === 1);
@@ -99,17 +99,17 @@ try {
   check('bulk tests each configured service in turn, skipping paid', tests.length === 2 && tests.every((c) => !/images_gen/.test(c)), tests);
   await page.getByRole('switch', { name: 'include paid tests' }).click();
   await page.getByRole('button', { name: /Test all configured \(3\)/ }).click();
-  await page.getByRole('dialog').getByText(/Image generation will send real requests/).waitFor();
+  await activeDialog(page).getByText(/Image generation will send real requests/).waitFor();
   check('including paid tests asks first, naming them', true);
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await activeDialog(page).getByRole('button', { name: 'Cancel' }).click();
 
   // Try it: styled confirm
   await img.getByRole('button', { name: /Try it/ }).click();
   await img.getByLabel('Prompt').fill('a cat');
   await img.getByRole('button', { name: 'Generate' }).click();
-  await page.getByRole('dialog').getByText(/Send a real request to mock\/model-b\?/).waitFor();
+  await activeDialog(page).getByText(/Send a real request to mock\/model-b\?/).waitFor();
   check('Try it confirms in a styled dialog', true);
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await activeDialog(page).getByRole('button', { name: 'Cancel' }).click();
 
   // deep link
   await page.goto(`${t.base}/services?service=rerank`);

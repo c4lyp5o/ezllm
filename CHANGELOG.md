@@ -4,6 +4,13 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.3.2 — Dependency update
+
+Nothing to do before you upgrade: the database stays at schema 39 and no setting changes.
+
+- **Dependencies updated.** Go modules and the dashboard's npm packages are on their
+  latest releases, including motion 15 for the dashboard's animations.
+
 ## v2.3.1 — Bug fixes
 
 Fixes found by checking the app one section at a time. Nothing to do before you

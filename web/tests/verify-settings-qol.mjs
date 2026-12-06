@@ -1,7 +1,7 @@
 // Settings QoL: inline validation that mirrors the server's bounds, discard
 // and unsaved-change guards, the tab in the URL, session sign-out in a styled
 // confirm, and readable system figures. Runs against the built web/dist.
-import { start, json, check, finish } from './mockdash.mjs';
+import { start, json, check, finish, activeDialog, pageRoot } from './mockdash.mjs';
 
 const defaults = { usage_timezone: 'UTC', translation_enabled: true, automatic_probing: true, catalog_interval: '12h', price_refresh: true, retries: 3, attempt_budget: 8, dispatch_deadline: '', cooldown_429: '60s', cooldown_5xx: '30s', cooldown_strikes: 3, backup_enabled: false, backup_hour: 3, backup_keep: 7, notify_backup_failed: true };
 const fields = Object.fromEntries(Object.entries(defaults).map(([k, value]) => [k, { value, source: 'default', editable: true, saved: false, apply: 'immediate' }]));
@@ -41,17 +41,17 @@ try {
   await page.getByLabel('Dispatch deadline', { exact: true }).fill('');
   check('an empty deadline (no limit) is fine', (await page.getByText(/Use a duration of at least 1s/).count()) === 0);
   check('unsaved changes are flagged', (await page.getByText('Unsaved changes').count()) === 1);
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await pageRoot(page).getByRole('button', { name: 'Discard changes', exact: true }).click();
   check('Discard changes puts the saved values back', (await page.getByLabel('Retries per model', { exact: true }).inputValue()) === '3' && await save().isDisabled());
 
   // tab guard
   await page.getByLabel('Retries per model', { exact: true }).fill('5');
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Notifications', exact: true }).click();
-  await page.getByRole('dialog').getByText('Discard unsaved changes?').waitFor();
+  await activeDialog(page).getByText('Discard unsaved changes?').waitFor();
   await page.keyboard.press('Escape');
   check('declining the guard stays on the tab with the edit', (await page.getByLabel('Retries per model', { exact: true }).inputValue()) === '5');
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Notifications', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await activeDialog(page).getByRole('button', { name: 'Discard changes', exact: true }).click();
   await page.getByLabel('Backup failures', { exact: true }).waitFor();
   check('accepting it moves on and the URL follows', page.url().includes('tab=notifications'), page.url());
 
@@ -63,16 +63,16 @@ try {
   check('a real timezone is accepted', (await page.getByText('Use an IANA timezone name').count()) === 0);
 
   // sessions
-  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await pageRoot(page).getByRole('button', { name: 'Discard changes', exact: true }).click();
   await page.getByRole('button', { name: 'Security', exact: true }).click();
   await page.getByText('Other browser', { exact: true }).waitFor();
   check('the current session is marked', (await page.getByText('This browser', { exact: true }).count()) === 1);
   check('session age reads relative', (await page.getByText(/Created 2d ago/).count()) === 1);
   calls.length = 0;
   await page.getByRole('button', { name: 'Sign out', exact: true }).last().click();
-  await page.getByRole('dialog').getByText('Sign out this session?').waitFor();
+  await activeDialog(page).getByText('Sign out this session?').waitFor();
   check('sign-out asks in a styled dialog and sends nothing yet', calls.length === 0, calls);
-  await page.getByRole('dialog').getByRole('button', { name: 'Sign out', exact: true }).click();
+  await activeDialog(page).getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.waitForFunction(() => !document.body.textContent.includes('Other browser'));
   check('confirming signs that session out', calls.includes('DELETE /admin/settings/sessions/other'), calls);
 

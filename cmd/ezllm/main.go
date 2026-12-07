@@ -210,16 +210,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Reverse proxies whose X-Forwarded-For the sign-in rate limiter
-	// believes. Unset = socket peer only (correct without a proxy; behind one,
-	// every client would share the proxy's bucket).
-	trustedProxies, err := server.ParseTrustedProxies(os.Getenv("EZLLM_TRUSTED_PROXIES"))
+	// Reverse proxies whose X-Forwarded-For ezllm believes, for the sign-in
+	// limiter and the ledger's caller address (ez standard: TRUSTED_PROXIES,
+	// default "private"; EZLLM_TRUSTED_PROXIES wins when both are set).
+	trustedProxies, trustedSetting, err := server.ResolveTrustedProxies(os.Getenv("EZLLM_TRUSTED_PROXIES"), os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
-		return fmt.Errorf("EZLLM_TRUSTED_PROXIES: %w", err)
+		return fmt.Errorf("trusted proxies: %w", err)
 	}
-	if len(trustedProxies) > 0 {
-		log.Info("trusted proxies for sign-in rate limiting", "proxies", os.Getenv("EZLLM_TRUSTED_PROXIES"))
-	}
+	server.LogTrustedProxies(log, trustedSetting)
 
 	// ── wiring ──
 	client := upstreamClient(cfg)

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -47,93 +46,57 @@ func TestHopAttributableFailure(t *testing.T) {
 	}
 }
 
-// clientIP precedence (X-Real-IP, then the FIRST X-Forwarded-For entry, then
-// the socket peer) and the ledger's "empty when unavailable" contract.
-func TestClientIP(t *testing.T) {
-	newReq := func(remote, realIP, fwd string) *http.Request {
-		r := httptest.NewRequest("POST", "/v1/chat/completions", nil)
-		r.RemoteAddr = remote
-		if realIP != "" {
-			r.Header.Set("X-Real-Ip", realIP)
-		}
-		if fwd != "" {
-			r.Header.Set("X-Forwarded-For", fwd)
-		}
-		return r
-	}
-	if got := clientIP(newReq("10.0.0.7:5555", "203.0.113.9", "198.51.100.1, 10.0.0.1")); got != "203.0.113.9" {
-		t.Errorf("X-Real-IP must win: got %q", got)
-	}
-	if got := clientIP(newReq("10.0.0.7:5555", "", "198.51.100.1, 10.0.0.1")); got != "198.51.100.1" {
-		t.Errorf("first X-Forwarded-For entry: got %q", got)
-	}
-	if got := clientIP(newReq("10.0.0.7:5555", "", "")); got != "10.0.0.7" {
-		t.Errorf("socket peer: got %q", got)
-	}
-	if got := clientIP(newReq("10.0.0.7:5555", "", "  198.51.100.1  , 10.0.0.1  ")); got != "198.51.100.1" {
-		t.Errorf("whitespace around the header must be trimmed: got %q", got)
-	}
-}
-
 // The capture must reach the LEDGER: a request carrying a forwarded address
 // lands in calls.ip, and a request without any address info lands empty —
 // the column must never be filled with a guess.
 func TestRequestIPStoredInLedger(t *testing.T) {
 	fake := &fakeUpstream{}
-	h := newHarness(t, fake.handler())
-
-	req := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"up/gpt-6-luna","messages":[{"role":"user","content":"hi"}],"max_tokens":8}`))
-	req.Header.Set("Authorization", "Bearer tok-infer")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Forwarded-For", "198.51.100.7, 10.0.0.1")
-	rec := httptest.NewRecorder()
-	h.handler.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
-	}
-	if err := h.db.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := h.db.RecentCalls(context.Background(), 2)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("rows=%d err=%v", len(rows), err)
-	}
-	if rows[0].IP != "198.51.100.7" {
-		t.Errorf("ledger ip = %q, want the first forwarded address", rows[0].IP)
-	}
-
-	req2 := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"up/gpt-6-luna","messages":[{"role":"user","content":"hi"}],"max_tokens":8}`))
-	req2.Header.Set("Authorization", "Bearer tok-infer")
-	req2.Header.Set("Content-Type", "application/json")
-	req2.RemoteAddr = "10.0.0.7:4242"
-	rec2 := httptest.NewRecorder()
-	h.handler.ServeHTTP(rec2, req2)
-	if err := h.db.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	rows2, _ := h.db.RecentCalls(context.Background(), 1)
-	if rows2[0].IP != "10.0.0.7" {
-		t.Errorf("ledger ip = %q, want the socket peer when no header exists", rows2[0].IP)
+	// httptest requests come from 192.0.2.1: that is "the proxy" here.
+	h := newHarness(t, fake.handler(), func(o *Options) {
+		o.TrustedProxies = mustProxies(t, "192.0.2.0/24")
+	})
+	send := func(remote string, headers map[string]string) string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/v1/chat/completions",
+			strings.NewReader(`{"model":"up/gpt-6-luna","messages":[{"role":"user","content":"hi"}],"max_tokens":8}`))
+		req.Header.Set("Authorization", "Bearer tok-infer")
+		req.Header.Set("Content-Type", "application/json")
+		if remote != "" {
+			req.RemoteAddr = remote
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.handler.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if err := h.db.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := h.db.RecentCalls(context.Background(), 1)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows=%d err=%v", len(rows), err)
+		}
+		return rows[0].IP
 	}
 
-	// X-Real-IP outranks X-Forwarded-For end to end (nginx's header wins over
-	// an appended chain) — the precedence must survive into the LEDGER, not
-	// just the helper.
-	req3 := httptest.NewRequest("POST", "/v1/chat/completions",
-		strings.NewReader(`{"model":"up/gpt-6-luna","messages":[{"role":"user","content":"hi"}],"max_tokens":8}`))
-	req3.Header.Set("Authorization", "Bearer tok-infer")
-	req3.Header.Set("Content-Type", "application/json")
-	req3.Header.Set("X-Real-Ip", "203.0.113.44")
-	req3.Header.Set("X-Forwarded-For", "198.51.100.9")
-	rec3 := httptest.NewRecorder()
-	h.handler.ServeHTTP(rec3, req3)
-	if err := h.db.Flush(); err != nil {
-		t.Fatal(err)
+	// Through the trusted proxy: the address the proxy appended, not the
+	// client's own claim on the left.
+	if got := send("", map[string]string{"X-Forwarded-For": "1.2.3.4, 198.51.100.7"}); got != "198.51.100.7" {
+		t.Errorf("ledger ip = %q, want the address the trusted proxy appended", got)
 	}
-	rows3, _ := h.db.RecentCalls(context.Background(), 1)
-	if rows3[0].IP != "203.0.113.44" {
-		t.Errorf("ledger ip = %q, want X-Real-IP to outrank X-Forwarded-For", rows3[0].IP)
+	// No header: the socket peer.
+	if got := send("10.0.0.7:4242", nil); got != "10.0.0.7" {
+		t.Errorf("ledger ip = %q, want the socket peer when no header exists", got)
+	}
+	// X-Real-IP is never believed, even from the trusted proxy.
+	if got := send("", map[string]string{"X-Real-Ip": "203.0.113.44", "X-Forwarded-For": "198.51.100.9"}); got != "198.51.100.9" {
+		t.Errorf("ledger ip = %q, want X-Forwarded-For, not X-Real-IP", got)
+	}
+	// A direct caller cannot write its own address into the ledger.
+	if got := send("203.0.113.50:5555", map[string]string{"X-Real-Ip": "203.0.113.44", "X-Forwarded-For": "198.51.100.9"}); got != "203.0.113.50" {
+		t.Errorf("ledger ip = %q, want the socket peer of an untrusted caller", got)
 	}
 }

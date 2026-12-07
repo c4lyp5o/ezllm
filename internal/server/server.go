@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
 	"runtime/debug"
@@ -209,8 +208,9 @@ type Options struct {
 	// (main.go mints and prints it). Empty = setup refused; the operator
 	// restarts for a code or sets EZLLM_DASHBOARD_PASSWORD.
 	SetupCode string
-	// TrustedProxies are the reverse proxies whose X-Forwarded-For the auth
-	// rate limiter believes (clientip.go). Empty = the socket peer only.
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For sourceIP
+	// believes, for the sign-in limiter and the ledger (clientip.go). Empty =
+	// the socket peer only; cmd/ezllm defaults it to "private".
 	TrustedProxies []netip.Prefix
 	// SessionMemo overrides the committed-prefix ledger (tests inject a clock
 	// and small limits); nil builds the default.
@@ -777,7 +777,7 @@ func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 			return
 		}
 		client := clientName(r)
-		cip := clientIP(r)
+		cip := s.sourceIP(r)
 		if requested == "" {
 			var ok bool
 			requested, ok = s.resolveServiceRequestModel(w, r, surface, start, client, cip)
@@ -929,7 +929,7 @@ func (s *Server) inferenceMultipart(w http.ResponseWriter, r *http.Request, surf
 		return
 	}
 	client := clientName(r)
-	cip := clientIP(r)
+	cip := s.sourceIP(r)
 	if requested == "" {
 		var ok bool
 		requested, ok = s.resolveServiceRequestModel(w, r, surface, start, client, cip)
@@ -1490,29 +1490,6 @@ func hopAttributableFailure(res proxy.Result, ferr error, clientGone bool) bool 
 		return true
 	}
 	return !res.StreamCompleted()
-}
-
-// clientIP captures the caller address for the ledger's traffic mapping
-// (operator decision 2026-10-13, lat/long dropped). Precedence matches the
-// usual reverse-proxy contract: X-Real-IP (nginx), then the FIRST address in
-// X-Forwarded-For (the client, when the proxy appends), then the socket peer.
-// The value is whatever the proxy sent — spoofable on a direct connection, so
-// it is attribution, not authentication.
-func clientIP(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("X-Real-Ip")); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); v != "" {
-		if i := strings.IndexByte(v, ','); i > 0 {
-			v = v[:i]
-		}
-		return strings.TrimSpace(v)
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func clientName(r *http.Request) string {

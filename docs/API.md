@@ -20,8 +20,8 @@ per-source limit of five: failures count for 15 minutes and in-flight attempts
 count until they finish. A successful sign-in clears
 that source's recorded failures. The in-memory source table holds at most 4,096
 entries; when it is full, expired idle entries are removed, and a new source
-receives 429 if no space is available. Entries reset on restart. Configure
-`EZLLM_TRUSTED_PROXIES` behind a reverse proxy and retain an external
+receives 429 if no space is available. Entries reset on restart. Behind a reverse proxy
+that is not on a private network, set `TRUSTED_PROXIES`, and retain an external
 per-source rate limit for publicly reachable deployments.
 
 **Cookie writes are same-origin only.** A `POST`/`PUT`/`PATCH`/`DELETE` authenticated by the
@@ -646,10 +646,11 @@ posted upstream, after compression). `ttft_ms` is the time to the first token, m
 from dispatch.
 
 ### Request field: caller address
-`ip` — the caller address captured at request time (`X-Real-IP`, then the FIRST
-`X-Forwarded-For` entry, then the socket peer; empty when nothing was available).
-Attribution for traffic mapping, not authentication: a direct connection can
-claim any value, so it must never gate anything. The dashboard shows it under
+`ip` — the caller address captured at request time: when the socket peer is a
+trusted proxy (`TRUSTED_PROXIES`, default `private`), the rightmost
+`X-Forwarded-For` hop that is not a trusted proxy; otherwise the socket peer;
+empty when nothing was available. `X-Real-IP` is not read. Attribution for
+traffic mapping, not authentication: it must never gate anything. The dashboard shows it under
 the request's timestamp.
 
 ### Request field: bridge wait
@@ -943,7 +944,7 @@ Success: `{"token":"…"}` + the `ezllm_session` cookie · `401` wrong password
 `409 setup_required` while first-boot setup is pending. Login, setup and
 password change share 4 concurrent bcrypt slots process-wide; the per-IP
 limit keys on the socket peer, or on `X-Forwarded-For` (walked right to left
-past trusted hops) when the peer is in `EZLLM_TRUSTED_PROXIES`; a request that
+past trusted hops) when the peer is a trusted proxy (`TRUSTED_PROXIES`); a request that
 waits 2 s without one gets `429` + `Retry-After: 1`, which does not count as
 a failed attempt.
 

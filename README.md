@@ -310,7 +310,8 @@ Scheduled encrypted backups are off until you set them up:
 ezllm works behind any reverse proxy (Traefik, Caddy, nginx, a cloud load balancer) or none. Point the proxy at port 20129 of the container.
 
 - **HTTPS**: serve the dashboard over HTTPS. It carries the dashboard password and your client tokens.
-- **Client IP**: set `EZLLM_TRUSTED_PROXIES` to your proxy's address or subnet (for a proxy on the Docker network, its subnet, such as `172.18.0.0/16`). Without it, every sign-in attempt looks like it comes from the proxy, and five wrong guesses from anyone lock sign-in for everyone.
+- **Client IP**: nothing to set for a proxy on the same Docker network or LAN. ezllm reads `X-Forwarded-For` from private and loopback peers (`TRUSTED_PROXIES=private`, the default), so sign-in limits and the usage log see the real client. For a proxy elsewhere, set `TRUSTED_PROXIES` to its address or subnet; `none` turns forwarding headers off.
+- **Close the port**: with a proxy in front, don't publish port 20129 to the network. Remove `ports:` or bind it to `127.0.0.1`. Otherwise someone can reach ezllm around the proxy and choose their own IP.
 - **Rate limits**: also rate-limit `/admin/login` and `/admin/setup` at the proxy.
 
 ## Configuration
@@ -328,8 +329,8 @@ only from the environment or `config.yaml`.
 - `request_limits` in [config.example.yaml](config.example.yaml) caps concurrent
   work: by default 32 active requests in total, 8 per app key and a 256 MiB
   input buffer. Extra requests get a retryable `429`.
-- Behind a reverse proxy, set `EZLLM_TRUSTED_PROXIES` and rate-limit
-  `/admin/login` and `/admin/setup` at the proxy.
+- Behind a reverse proxy, see [Run behind a reverse proxy](#run-behind-a-reverse-proxy)
+  and rate-limit `/admin/login` and `/admin/setup` at the proxy.
 
 ## Security
 

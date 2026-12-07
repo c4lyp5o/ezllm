@@ -44,8 +44,9 @@ const (
 // than copying fields by hand.
 type Call struct {
 	TS time.Time
-	// IP is the caller address (X-Forwarded-For / X-Real-IP / remote) captured
-	// at request time, for traffic mapping. Empty when unavailable.
+	// IP is the caller address captured at request time (server sourceIP:
+	// X-Forwarded-For from a trusted proxy, else the socket peer), for traffic
+	// mapping. Empty when unavailable.
 	IP string
 	// AccountID is the M5 metering key. The denormalized Account NAME below
 	// survives key deletion (and can be re-pointed at a different account), so

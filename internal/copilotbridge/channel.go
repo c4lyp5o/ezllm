@@ -74,6 +74,10 @@ type ChannelTurn struct {
 	Tools       []toolDef
 	Choice      toolChoice
 	Attachments []ImageAttachment
+	// Effort and ParallelTools are the client's reasoning_effort and
+	// parallel_tool_calls, as the SDK's inference options.
+	Effort        string
+	ParallelTools *bool
 	// OnTools synchronously delivers a complete batch before accounting cleanup.
 	OnTools      func(Result) error
 	cacheHistory []json.RawMessage
@@ -359,6 +363,12 @@ func sessionConfig(turn ChannelTurn) map[string]any {
 	if turn.Model != "" && turn.Model != "auto" {
 		cfg["model"] = turn.Model
 	}
+	if turn.Effort != "" {
+		cfg["reasoningEffort"] = turn.Effort
+	}
+	if turn.ParallelTools != nil {
+		cfg["allowMultipleToolCalls"] = *turn.ParallelTools
+	}
 	return cfg
 }
 
@@ -385,6 +395,9 @@ func nestSessionConfig(flat map[string]any) map[string]any {
 		"infiniteSessions":  {"state", "infiniteSessions"},
 		"requestPermission": {"permissions", "request"},
 		"requestUserInput":  {"interaction", "requestUserInput"},
+		// copilot-sdk nodejs/src/client.ts: inference options.
+		"reasoningEffort":        {"inference", "reasoningEffort"},
+		"allowMultipleToolCalls": {"inference", "allowMultipleToolCalls"},
 	}
 	out := map[string]any{}
 	for k, v := range flat {

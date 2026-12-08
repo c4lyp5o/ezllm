@@ -19,6 +19,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   default when you send none. Before, every request ran at Claude Code's own effort.
 - **`reasoning_effort` reaches Claude models from chat clients.** Translation maps it to
   `output_config.effort` on models that take one, instead of dropping it.
+- **Copilot subscription honours `reasoning_effort` and `parallel_tool_calls`.** They
+  reach the Copilot session as its reasoning effort and multiple-tool-calls setting.
 - **`verbosity` reaches ChatGPT models.** `low`, `medium` or `high` is now passed to
   Codex instead of dropped; any other value is refused.
 

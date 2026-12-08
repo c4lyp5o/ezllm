@@ -62,6 +62,11 @@ type Executor interface {
 	RunChannel(ctx context.Context, turn ChannelTurn, delta func(string) error) (Result, error)
 }
 
+// effortRunner is an Executor whose -p fallback takes a reasoning effort.
+type effortRunner interface {
+	RunEffort(ctx context.Context, model, effort, prompt string, delta func(string) error) (Result, error)
+}
+
 // Runner uses the official Copilot CLI, cold by default or in an opt-in process pool.
 //
 // The prompt goes in on STDIN, never argv: this client's prompts run 250-600 KB
@@ -188,8 +193,13 @@ func (r *Runner) init() {
 // Run executes one prompt and streams assistant text deltas through delta.
 // A delta error aborts the turn (the caller has stopped reading).
 func (r *Runner) Run(ctx context.Context, model, prompt string, delta func(string) error) (Result, error) {
+	return r.RunEffort(ctx, model, "", prompt, delta)
+}
+
+// RunEffort is Run with the client's reasoning effort (--reasoning-effort).
+func (r *Runner) RunEffort(ctx context.Context, model, effort, prompt string, delta func(string) error) (Result, error) {
 	r.init()
-	return r.slotted(ctx, func() (Result, error) { return r.run(ctx, model, prompt, delta) })
+	return r.slotted(ctx, func() (Result, error) { return r.run(ctx, model, effort, prompt, delta) })
 }
 
 // slotted runs one turn under the concurrency slots and the bounded queue.
@@ -228,7 +238,7 @@ func (r *Runner) logTurn(res Result) {
 		res.Usage.CompletionTokens, res.Usage.PremiumRequests, res.Usage.NanoAIU, len(res.ToolCalls))
 }
 
-func (r *Runner) run(ctx context.Context, model, prompt string, delta func(string) error) (Result, error) {
+func (r *Runner) run(ctx context.Context, model, effort, prompt string, delta func(string) error) (Result, error) {
 
 	timeout := r.Timeout
 	if timeout <= 0 {
@@ -243,6 +253,9 @@ func (r *Runner) run(ctx context.Context, model, prompt string, delta func(strin
 	args := []string{"-s", "--output-format=json", "--no-ask-user"}
 	if model != "" && model != "auto" {
 		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		args = append(args, "--reasoning-effort", effort)
 	}
 	cmd := exec.CommandContext(ctx, r.Bin, args...)
 	cmd.Stdin = strings.NewReader(prompt)

@@ -14,9 +14,15 @@ import (
 // docs/design/antigravity-subscription-design.md §3). `-p` also has no system-prompt flag,
 // so its Prompt carries the system text too.
 type Request struct {
-	Model        string
-	Stream       bool
-	IncludeUsage bool
+	Model string
+	// Effort is the client's reasoning_effort, sent as the session's
+	// inference.reasoningEffort (the -p fallback: --reasoning-effort).
+	Effort string
+	// ParallelTools is parallel_tool_calls, sent as
+	// inference.allowMultipleToolCalls when the client set it.
+	ParallelTools *bool
+	Stream        bool
+	IncludeUsage  bool
 	// Prompt is system + transcript, for the `copilot -p` fallback.
 	Prompt string
 	// System and Transcript are the two halves separately, for the channel, which
@@ -54,8 +60,17 @@ type chatRequest struct {
 	ResponseFormat      *struct {
 		Type string `json:"type"`
 	} `json:"response_format"`
-	N *int `json:"n"`
+	N               *int   `json:"n"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Reasoning       *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
+	ParallelToolCalls *bool `json:"parallel_tool_calls"`
 }
+
+// effortLevels are the reasoning efforts the CLI takes (copilot
+// --reasoning-effort); which ones a model supports is the model's to decide.
+var effortLevels = map[string]bool{"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 
 type streamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
@@ -112,7 +127,16 @@ func ParseRequest(body []byte) (Request, error) {
 			Msg: "response_format " + in.ResponseFormat.Type + " is not supported on this Copilot hop"}
 	}
 
-	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream}
+	effort := in.ReasoningEffort
+	if effort == "" && in.Reasoning != nil {
+		effort = in.Reasoning.Effort // the Responses-style object some chat clients send
+	}
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort != "" && !effortLevels[effort] {
+		return Request{}, Unsupported{Code: "invalid_request", Msg: "reasoning_effort " + effort + " must be none, minimal, low, medium, high, xhigh or max"}
+	}
+
+	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls}
 	if in.StreamOptions != nil {
 		req.IncludeUsage = in.StreamOptions.IncludeUsage
 	}

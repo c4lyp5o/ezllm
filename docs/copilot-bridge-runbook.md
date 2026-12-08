@@ -83,8 +83,13 @@ request time:
     request-shape change to re-measure, not only a number: see `channelProtocolVersion`
     and `nestSessionConfig` (`internal/copilotbridge/channel.go`) and the SDK's
     [breaking changes](https://github.com/microsoft/copilot-sdk/blob/main/docs/v2-breaking-changes.md).
+- `reasoning_effort` (or `reasoning.effort`) is the session's
+  `inference.reasoningEffort`, and `--reasoning-effort` on the `-p` fallback. The model
+  decides which levels it takes; an unknown word is a 400. Measured on CLI 1.0.121 with
+  `claude-haiku-5.5`: `low` answered with 0 reasoning tokens, `xhigh` with 190.
+  `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
 - Output token limits are refused so another hop can enforce them. No
-  `response_format`, `n>1`, logprobs, or `reasoning_effort` mapping.
+  `response_format`, `n>1` or logprobs.
 - History is FLATTENED into one prompt. The caller's system text replaces the
   CLI's system message (on the `-p` fallback it is flattened too, behind the CLI's
   own scaffolding).

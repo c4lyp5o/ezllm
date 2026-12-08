@@ -25,3 +25,7 @@ __pycache__/
 
 # scripts/release-assets.sh output
 /release-assets/
+
+# local Docker Compose deployment (from compose.example.yml)
+.env
+ezllm-data/

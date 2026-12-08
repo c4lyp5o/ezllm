@@ -61,7 +61,7 @@ git clone https://github.com/c4lyp5o/ezllm.git
 cd ezllm
 cp config.example.yaml config.yaml
 cp compose.example.yml compose.yml
-mkdir -p data
+mkdir -p ezllm-data
 docker compose up -d --no-build
 sleep 5
 docker compose logs ezllm
@@ -305,6 +305,15 @@ does nothing to your requests until then.
 Scheduled encrypted backups are off until you set them up:
 [recovery](docs/recovery-runbook.md).
 
+## Run behind a reverse proxy
+
+ezllm works behind any reverse proxy (Traefik, Caddy, nginx, a cloud load balancer) or none. Point the proxy at port 20129 of the container.
+
+- **HTTPS**: serve the dashboard over HTTPS. It carries the dashboard password and your client tokens.
+- **Client IP**: nothing to set for a proxy on the same Docker network or LAN. ezllm reads `X-Forwarded-For` from private and loopback peers (`TRUSTED_PROXIES=private`, the default), so sign-in limits and the usage log see the real client. For a proxy elsewhere, set `TRUSTED_PROXIES` to its address or subnet; `none` turns forwarding headers off.
+- **Close the port**: with a proxy in front, don't publish port 20129 to the network. Remove `ports:` or bind it to `127.0.0.1`. Otherwise someone can reach ezllm around the proxy and choose their own IP.
+- **Rate limits**: also rate-limit `/admin/login` and `/admin/setup` at the proxy.
+
 ## Configuration
 
 The first one that is set wins: command-line flags, `EZLLM_*` environment variables,
@@ -320,8 +329,8 @@ only from the environment or `config.yaml`.
 - `request_limits` in [config.example.yaml](config.example.yaml) caps concurrent
   work: by default 32 active requests in total, 8 per app key and a 256 MiB
   input buffer. Extra requests get a retryable `429`.
-- Behind a reverse proxy, set `EZLLM_TRUSTED_PROXIES` and rate-limit
-  `/admin/login` and `/admin/setup` at the proxy.
+- Behind a reverse proxy, see [Run behind a reverse proxy](#run-behind-a-reverse-proxy)
+  and rate-limit `/admin/login` and `/admin/setup` at the proxy.
 
 ## Security
 

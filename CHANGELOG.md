@@ -4,6 +4,21 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.4.0 — Client IP behind a proxy
+
+- **Client IP works behind a proxy with nothing set.** The new default
+  `TRUSTED_PROXIES=private` reads `X-Forwarded-For` from private and loopback peers,
+  so a proxy on the same Docker network or LAN gives the sign-in limit and the usage
+  log the real client. Set a CIDR list to trust only your proxy, or `none` to turn
+  it off. `EZLLM_TRUSTED_PROXIES` still works and wins when both are set. The
+  effective value is logged at startup.
+- **The usage log's caller address can't be faked.** It used to take `X-Real-IP`,
+  then the leftmost `X-Forwarded-For` entry, from anyone. It now uses the same rule as
+  the sign-in limit: the rightmost address not added by a trusted proxy. `X-Real-IP`
+  is no longer read anywhere. **Changed:** if your proxy is on a public address and
+  you rely on the logged IP, set `TRUSTED_PROXIES` to it, or the log shows the
+  proxy's address.
+
 ## v2.3.2 — Dependency update
 
 Nothing to do before you upgrade: the database stays at schema 39 and no setting changes.

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -25,9 +27,51 @@ func TestParseTrustedProxies(t *testing.T) {
 	if p, err := ParseTrustedProxies(""); err != nil || len(p) != 0 {
 		t.Fatalf("empty = %v, %v", p, err)
 	}
-	for _, bad := range []string{"172.18.0.0/99", "not-an-ip", "10.0.0.1, nope"} {
+	if p, err := ParseTrustedProxies(" None "); err != nil || len(p) != 0 {
+		t.Fatalf("none = %v, %v", p, err)
+	}
+	if p := mustProxies(t, "private"); len(p) != len(privateProxies) {
+		t.Fatalf("private = %v", p)
+	}
+	if p := mustProxies(t, "private, 203.0.113.10"); len(p) != len(privateProxies)+1 || p[len(p)-1].String() != "203.0.113.10/32" {
+		t.Fatalf("private plus an address = %v", p)
+	}
+	for _, bad := range []string{"172.18.0.0/99", "not-an-ip", "10.0.0.1, nope", "none, 10.0.0.1", "privat"} {
 		if _, err := ParseTrustedProxies(bad); err == nil {
 			t.Fatalf("%q must be refused", bad)
+		}
+	}
+}
+
+func TestResolveTrustedProxies(t *testing.T) {
+	cases := []struct{ ezllm, generic, want string }{
+		{"", "", "private"},
+		{"", "10.0.0.0/8", "10.0.0.0/8"},
+		{"172.18.0.0/16", "10.0.0.0/8", "172.18.0.0/16"},
+		{"none", "", "none"},
+		{"  ", " none ", "none"},
+	}
+	for _, c := range cases {
+		_, got, err := ResolveTrustedProxies(c.ezllm, c.generic)
+		if err != nil || got != c.want {
+			t.Errorf("Resolve(%q, %q) = %q, %v; want %q", c.ezllm, c.generic, got, err, c.want)
+		}
+	}
+	if _, _, err := ResolveTrustedProxies("", "junk"); err == nil {
+		t.Fatal("a malformed TRUSTED_PROXIES must stop the start")
+	}
+}
+
+func TestLogTrustedProxies(t *testing.T) {
+	for _, tc := range []struct {
+		level slog.Level
+		want  bool
+	}{{slog.LevelInfo, true}, {slog.LevelWarn, false}} {
+		var buf bytes.Buffer
+		LogTrustedProxies(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: tc.level})), "private")
+		got := strings.Contains(buf.String(), "trusted_proxies=private")
+		if got != tc.want {
+			t.Errorf("level %v: logged = %v, want %v (%q)", tc.level, got, tc.want, buf.String())
 		}
 	}
 }
@@ -36,14 +80,22 @@ func TestSourceIP(t *testing.T) {
 	cases := []struct {
 		name, trusted, peer, xff, realIP, want string
 	}{
-		{"no trusted proxies ignores headers", "", "198.51.100.7:4000", "203.0.113.5", "203.0.113.9", "198.51.100.7"},
+		{"no trusted proxies ignores headers", "none", "198.51.100.7:4000", "203.0.113.5", "203.0.113.9", "198.51.100.7"},
 		{"untrusted peer ignores headers", "10.0.0.0/8", "198.51.100.7:4000", "203.0.113.5", "", "198.51.100.7"},
 		{"trusted peer, one hop", "10.0.0.0/8", "10.0.0.2:4000", "203.0.113.5", "", "203.0.113.5"},
 		{"client-sent spoof on the left is skipped", "10.0.0.0/8", "10.0.0.2:4000", "1.2.3.4, 203.0.113.5", "", "203.0.113.5"},
 		{"chained trusted proxies are walked past", "10.0.0.0/8", "10.0.0.2:4000", "203.0.113.5, 10.0.0.9", "", "203.0.113.5"},
 		{"malformed rightmost hop falls back to peer", "10.0.0.0/8", "10.0.0.2:4000", "203.0.113.5, junk", "", "10.0.0.2"},
-		{"x-real-ip from a trusted peer without xff", "10.0.0.0/8", "10.0.0.2:4000", "", "203.0.113.9", "203.0.113.9"},
+		{"x-real-ip is never read", "10.0.0.0/8", "10.0.0.2:4000", "", "203.0.113.9", "10.0.0.2"},
+		{"x-real-ip does not outrank xff", "10.0.0.0/8", "10.0.0.2:4000", "203.0.113.5", "203.0.113.9", "203.0.113.5"},
 		{"ipv4-mapped peer still matches", "10.0.0.0/8", "[::ffff:10.0.0.2]:4000", "203.0.113.5", "", "203.0.113.5"},
+		{"ipv4-mapped untrusted peer is unmapped", "10.0.0.0/8", "[::ffff:198.51.100.7]:4000", "203.0.113.5", "", "198.51.100.7"},
+		{"private: docker proxy on the bridge", "private", "172.18.0.5:4000", "203.0.113.5", "", "203.0.113.5"},
+		{"private: loopback-published port, no header", "private", "172.18.0.1:4000", "", "", "172.18.0.1"},
+		{"private: public peer cannot spoof", "private", "203.0.113.50:4000", "1.2.3.4", "", "203.0.113.50"},
+		{"private: ipv6 ula proxy", "private", "[fd00::5]:4000", "2001:db8::7", "", "2001:db8::7"},
+		{"private: all hops trusted gives the leftmost", "private", "172.18.0.5:4000", "192.168.1.20, 10.0.0.9", "", "192.168.1.20"},
+		{"cidr list: other private peers are not proxies", "172.18.0.5", "192.168.1.9:4000", "203.0.113.5", "", "192.168.1.9"},
 	}
 	for _, c := range cases {
 		s := &Server{trustedProxies: mustProxies(t, c.trusted)}

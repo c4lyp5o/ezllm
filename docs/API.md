@@ -20,8 +20,8 @@ per-source limit of five: failures count for 15 minutes and in-flight attempts
 count until they finish. A successful sign-in clears
 that source's recorded failures. The in-memory source table holds at most 4,096
 entries; when it is full, expired idle entries are removed, and a new source
-receives 429 if no space is available. Entries reset on restart. Configure
-`EZLLM_TRUSTED_PROXIES` behind a reverse proxy and retain an external
+receives 429 if no space is available. Entries reset on restart. Behind a reverse proxy
+that is not on a private network, set `TRUSTED_PROXIES`, and retain an external
 per-source rate limit for publicly reachable deployments.
 
 **Cookie writes are same-origin only.** A `POST`/`PUT`/`PATCH`/`DELETE` authenticated by the
@@ -38,7 +38,7 @@ Errors are OpenAI-shaped: `{"error":{"type":"...","message":"...","code":422}}`.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/healthz` | no auth; **liveness + release version** — `{"status":"ok","version":"2.3.2"}` after a DB ping (503 `{"status":"down","version":"…"}` if the ping fails). Version is the only extra field; no counts/paths/uptime. |
+| GET | `/healthz` | no auth; **liveness + release version** — `{"status":"ok","version":"2.4.0"}` after a DB ping (503 `{"status":"down","version":"…"}` if the ping fails). Version is the only extra field; no counts/paths/uptime. |
 | GET | `/metrics` | Prometheus text exposition. A token with the `metrics` role only; any other token → 403, the dashboard session → 401. Counters come from committed ledger rows, so a request does no metrics work. Names, labels and auth: [metrics.md](metrics.md). |
 | GET | `/v1/models?protocol=` | `openai` (default) / `anthropic` shape; ids are `<namespace>/<model>`, plus one bare id per **enabled** combo |
 | GET | `/v1/models/{model}` | One entry of that list (`/v1/models/acme/gpt-5` or a combo name), in the same shape; Anthropic's shape when the request carries `anthropic-version` or `?protocol=anthropic`. Unknown → `404 model_not_found` |
@@ -222,7 +222,7 @@ token budgets under-count by them. The live feed's `snapshot` event carries the 
 `dropped`, `lost` and `unmetered`.
 ```jsonc
 {
-  "health": { "status":"ok", "version":"2.3.2", "schema_version":39, "accounts":19, "provider_keys":19,
+  "health": { "status":"ok", "version":"2.4.0", "schema_version":39, "accounts":19, "provider_keys":19,
                "models":1551, "combos":12, "ledger_rows":22309, "dropped_rows":0, "lost_rows":0,
                "unmetered_rows":0, "ledger_span":{"oldest":"…","newest":"…"}, "uptime_s":4115,
                "db_path":"/data/ezllm.sqlite", "stream_window_s":86400, "hop_stream_health":[] },
@@ -477,16 +477,16 @@ build was measured on or one the updater recorded in `qualified.json`, else `unq
 [{"id":"claude-sub","label":"Claude Pro/Max","kind":"anthropic-compatible",
   "base_url":"http://127.0.0.1:8790/v1","usage_convention":"anthropic","enabled":true,
   "env":"EZLLM_CLAUDE_BRIDGE","setup":"docs/bridges/claude.md","runbook":"docs/claude-bridge-runbook.md",
-  "docs":"https://github.com/c4lyp5o/ezllm/blob/v2.3.2/",
+  "docs":"https://github.com/c4lyp5o/ezllm/blob/v2.4.0/",
   "status":{"cli_version":"2.1.306 (Claude Code)","login":"logged-in","status":"ok","subscription":"Subscription: max"}},
  {"id":"chatgpt-sub","label":"ChatGPT Plus/Pro","kind":"openai-compatible",
   "base_url":"http://127.0.0.1:8791/v1","usage_convention":"auto","enabled":false,
   "env":"EZLLM_CODEX_BRIDGE","setup":"docs/bridges/codex.md","runbook":"docs/codex-bridge-runbook.md",
-  "docs":"https://github.com/c4lyp5o/ezllm/blob/v2.3.2/"},
+  "docs":"https://github.com/c4lyp5o/ezllm/blob/v2.4.0/"},
  {"id":"antigravity-sub","label":"Google Antigravity","kind":"openai-compatible",
   "base_url":"http://127.0.0.1:8792/v1","usage_convention":"auto","enabled":false,
   "env":"EZLLM_AGY_BRIDGE","setup":"docs/bridges/antigravity.md","runbook":"docs/agy-bridge-runbook.md",
-  "docs":"https://github.com/c4lyp5o/ezllm/blob/v2.3.2/"}]
+  "docs":"https://github.com/c4lyp5o/ezllm/blob/v2.4.0/"}]
 ```
 Refusal while a bridge is off (`POST …/keys` with `"bridge":"chatgpt-sub"`):
 ```jsonc
@@ -646,10 +646,11 @@ posted upstream, after compression). `ttft_ms` is the time to the first token, m
 from dispatch.
 
 ### Request field: caller address
-`ip` — the caller address captured at request time (`X-Real-IP`, then the FIRST
-`X-Forwarded-For` entry, then the socket peer; empty when nothing was available).
-Attribution for traffic mapping, not authentication: a direct connection can
-claim any value, so it must never gate anything. The dashboard shows it under
+`ip` — the caller address captured at request time: when the socket peer is a
+trusted proxy (`TRUSTED_PROXIES`, default `private`), the rightmost
+`X-Forwarded-For` hop that is not a trusted proxy; otherwise the socket peer;
+empty when nothing was available. `X-Real-IP` is not read. Attribution for
+traffic mapping, not authentication: it must never gate anything. The dashboard shows it under
 the request's timestamp.
 
 ### Request field: bridge wait
@@ -943,7 +944,7 @@ Success: `{"token":"…"}` + the `ezllm_session` cookie · `401` wrong password
 `409 setup_required` while first-boot setup is pending. Login, setup and
 password change share 4 concurrent bcrypt slots process-wide; the per-IP
 limit keys on the socket peer, or on `X-Forwarded-For` (walked right to left
-past trusted hops) when the peer is in `EZLLM_TRUSTED_PROXIES`; a request that
+past trusted hops) when the peer is a trusted proxy (`TRUSTED_PROXIES`); a request that
 waits 2 s without one gets `429` + `Retry-After: 1`, which does not count as
 a failed attempt.
 

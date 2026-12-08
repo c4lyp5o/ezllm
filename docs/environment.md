@@ -21,7 +21,7 @@ install. `compose.example.yml` lists every variable below.
   **Settings** → **General**.
 - **`EZLLM_DASHBOARD_PASSWORD_FILE`**: the first dashboard password, for an install with
   nobody at the keyboard. Without it, the first start prints a setup code.
-- **`EZLLM_TRUSTED_PROXIES`**: when ezllm is behind a reverse proxy.
+- **`TRUSTED_PROXIES`**: only when your reverse proxy is not on the same Docker network or LAN.
 
 Bridges stay off until you [turn one on](bridge-setup.md).
 
@@ -32,7 +32,7 @@ Bridges stay off until you [turn one on](bridge-setup.md).
 | `EZLLM_ADDR` | `listen` in `config.yaml`; image: `0.0.0.0:20129` | The address ezllm listens on. `-addr` overrides it |
 | `EZLLM_DATA_DIR` | `data_dir` in `config.yaml`; image: `/data` | The data folder |
 | `EZLLM_USAGE_TZ` | the saved setting, then `usage_timezone`, then UTC | The only timezone ezllm uses: report days, rule windows, API key budgets and date-only expiries, daily schedules, log times. An unknown name stops the start. `TZ` is ignored |
-| `EZLLM_TRUSTED_PROXIES` | unset | Reverse proxies in front of ezllm, as IPs or CIDRs, comma-separated. The sign-in rate limit reads `X-Forwarded-For` only from these. Without it, every client behind the proxy shares one limit |
+| `TRUSTED_PROXIES` | `private` | Reverse proxies in front of ezllm: IPs, CIDRs or `private` (10/8, 172.16/12, 192.168/16, 127/8, ::1, fc00::/7), comma-separated, or `none`. ezllm reads `X-Forwarded-For` only from these, for the sign-in limit and the usage log's caller address. `EZLLM_TRUSTED_PROXIES` is the same setting and wins when both are set. A malformed value stops the start |
 | `EZLLM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. An unknown value logs a warning and uses `info` |
 | `EZLLM_LOG_FORMAT` | `console` | `console`, or `json` for one object per line ([logging](logging.md)) |
 | `EZLLM_LOG_COLOR` | `auto` | `auto` (colour only in a terminal), `always` or `never` |

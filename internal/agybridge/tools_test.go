@@ -461,3 +461,29 @@ func TestPreflightReportsHelpCommandFailure(t *testing.T) {
 		t.Fatalf("want help command failure, got %v", err)
 	}
 }
+
+// reasoning_effort picks the listed model of that level: the level suffix is
+// replaced, a missing level falls to the highest listed below it, and a model
+// with no levels (or an unknown effort) is kept.
+func TestEffortPicksTheModelOfThatLevel(t *testing.T) {
+	models := []Model{{ID: "gemini-4-hydrogen-low"}, {ID: "gemini-4-hydrogen-medium"}, {ID: "gemini-4-hydrogen-high"},
+		{ID: "gemini-4-hydrogen-xhigh"}, {ID: "gemini-3.8-flash-low"}, {ID: "gemini-3.8-flash-high"}, {ID: "claude-sonnet-4-6"}}
+	for _, tc := range []struct{ model, effort, want string }{
+		{"gemini-4-hydrogen-medium", "high", "gemini-4-hydrogen-high"},
+		{"gemini-4-hydrogen-high", "minimal", "gemini-4-hydrogen-low"},
+		{"gemini-4-hydrogen-medium", "max", "gemini-4-hydrogen-xhigh"},
+		{"gemini-3.8-flash-low", "medium", "gemini-3.8-flash-low"},
+		{"gemini-3.8-flash-high", "xhigh", "gemini-3.8-flash-high"},
+		{"claude-sonnet-4-6", "high", "claude-sonnet-4-6"},
+		{"gemini-4-hydrogen-medium", "", "gemini-4-hydrogen-medium"},
+		{"gemini-4-hydrogen-medium", "loud", "gemini-4-hydrogen-medium"},
+	} {
+		if got := effortModel(tc.model, tc.effort, models); got != tc.want {
+			t.Errorf("%s at %q = %s, want %s", tc.model, tc.effort, got, tc.want)
+		}
+	}
+	req, err := parseRequest([]byte(`{"model":"gemini-4-hydrogen-medium","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`), true)
+	if err != nil || req.Effort != "high" {
+		t.Fatalf("effort = %q, err %v", req.Effort, err)
+	}
+}

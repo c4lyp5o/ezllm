@@ -24,10 +24,13 @@ reads it at boot and serves it at `/v1/models`. Measured on a personal plan
 (1.4.7): `gemini-3.8-flash-high|medium|low`, `claude-sonnet-4-6`,
 `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`.
 
-The model sets the reasoning level: choose `gemini-4-hydrogen-high` for high. The bridge
-ignores a client's `reasoning_effort`, because `agy` refuses a turn whose `--effort`
-differs from the level in the model name, and any `--effort` on a Claude model
-(measured on 1.5.13 and 1.5.16).
+The model name carries the reasoning level (`gemini-4-hydrogen-high`). A client's
+`reasoning_effort` picks the listed model of that level: `gemini-4-hydrogen-medium` at
+`high` runs as `gemini-4-hydrogen-high`. `minimal` and `none` are `low`; a level the
+model lacks becomes the highest listed one below it; a model with no levels (Claude) is
+kept. The bridge never passes `--effort`: `agy` refuses a turn whose `--effort` differs
+from the level in the model name, and any `--effort` on a Claude model (measured on
+1.5.13 and 1.5.16).
 
 ## CLI releases
 
@@ -169,8 +172,9 @@ filesystem or shell tools. Use `EZLLM_AGY_MODEL` to test another model.
   `.gemini/antigravity-cli/log/` in the login folder: look for `attempt 1 failed`.
 - **One process per request.** A trivial turn takes ~4.5–6 s and ~207 MB RSS
   (measured); `EZLLM_AGY_BRIDGE_CONCURRENCY` (default 1) caps them.
-- **No token-by-token streaming.** The CLI delivers the answer in one chunk at
-  the end of the turn; a streaming client gets a single content delta.
+- **Plain chat streams as it is written.** Measured on 1.5.24: an eight-sentence answer
+  came in 32 deltas, the first at 4.6 s of a 6.2 s turn. Requests with caller tools
+  still arrive whole: the bridge validates the complete envelope first.
 - **Harness overhead.** Every turn carries the CLI's agent prompt: ~6.7k input
   tokens on Gemini; the earlier Claude sample reported ~4k native cold input
   plus ~3.8k separate cache reads, measured on a one-word reply. Cached reads

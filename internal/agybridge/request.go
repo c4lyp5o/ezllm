@@ -3,6 +3,7 @@ package agybridge
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -11,10 +12,13 @@ import (
 // history replay, so system text and prior turns travel inside the prompt as a
 // deterministic transcript (docs/design/antigravity-subscription-design.md §3).
 type Request struct {
-	Model             string
-	Stream            bool
-	IncludeUsage      bool
-	Prompt            string
+	Model        string
+	Stream       bool
+	IncludeUsage bool
+	Prompt       string
+	// Effort is the client's reasoning_effort; the server turns it into the
+	// model of that level (effortModel).
+	Effort            string
 	Adapter           *toolAdapter
 	cacheWork         string
 	cacheConversation string
@@ -28,9 +32,11 @@ type Unsupported struct {
 
 func (u Unsupported) Error() string { return "agy-bridge: " + u.Msg }
 
-// reasoning_effort is deliberately not read. Every model the CLI lists fixes its
-// own level (…-low, …-high, or none), and the CLI refuses the turn when --effort
-// names another one (measured, 1.5.13 and 1.5.16), so the chosen model decides.
+// reasoning_effort is never passed as --effort: every model the CLI lists fixes
+// its own level (…-low, …-high, or none), and the CLI refuses the turn when
+// --effort names another one (measured, 1.5.13 and 1.5.16). The server instead
+// picks the listed model of that level (effortModel), as the CLI docs offer:
+// "--model gemini-4-neon-xhigh or --effort xhigh".
 type chatRequest struct {
 	Model          string          `json:"model"`
 	Messages       []chatMessage   `json:"messages"`
@@ -44,6 +50,46 @@ type chatRequest struct {
 	ResponseFormat *struct {
 		Type string `json:"type"`
 	} `json:"response_format"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Reasoning       *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
+}
+
+// effortLevels are the CLI's levels, lowest first (agy --effort).
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// effortModel is the listed model of the client's effort level: the requested
+// model with its level suffix replaced (gemini-4-hydrogen-medium at high is
+// gemini-4-hydrogen-high), or the highest listed level below it. minimal and
+// none are low. A model with no listed levels, or an unknown effort, is kept:
+// that model decides, as before.
+func effortModel(model, effort string, models []Model) string {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "minimal" || effort == "none" {
+		effort = "low"
+	}
+	at := slices.Index(effortLevels, effort)
+	if at < 0 {
+		return model
+	}
+	base := model
+	for _, l := range effortLevels {
+		if strings.HasSuffix(model, "-"+l) {
+			base = strings.TrimSuffix(model, "-"+l)
+			break
+		}
+	}
+	listed := map[string]bool{}
+	for _, m := range models {
+		listed[m.ID] = true
+	}
+	for ; at >= 0; at-- {
+		if c := base + "-" + effortLevels[at]; listed[c] {
+			return c
+		}
+	}
+	return model
 }
 
 type streamOptions struct {
@@ -97,7 +143,10 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
 	}
 
-	req := Request{Model: cr.Model, Stream: cr.Stream}
+	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: cr.ReasoningEffort}
+	if req.Effort == "" && cr.Reasoning != nil {
+		req.Effort = cr.Reasoning.Effort // the Responses-style object some chat clients send
+	}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage
 	}

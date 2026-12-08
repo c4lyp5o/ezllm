@@ -116,6 +116,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		bridgeutil.WriteJSONBytes(w, http.StatusBadRequest, bridgeutil.OpenAIErrorEnvelope("invalid_request_error", err.Error(), code))
 		return
 	}
+	req.Model = effortModel(req.Model, req.Effort, s.Models)
 	// Refused before a spawn: an unknown model costs a ~3s CLI start to learn.
 	if !s.knownModel(req.Model) {
 		ids := make([]string, 0, len(s.Models))

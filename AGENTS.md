@@ -57,6 +57,7 @@ compression, a SQLite usage ledger, and an embedded operator dashboard
   GHCR; only `master` moves `:latest` (DEVELOPER.md § Branches and releases).
 - No commits, pushes, merges, tags, releases or deploys without the owner's OK.
 - **Compose (ez standard)**: `compose.example.yml` is the only committed compose file and stays proxy-neutral: published image, published port, `.env`, one data mount, no Traefik/Caddy/nginx labels, networks or hostnames. Proxy details (HTTPS, client IP setting) go in the README's "Run behind a reverse proxy" section; real deployments live outside the repo.
+- **Client IP (ez standard)**: `TRUSTED_PROXIES` (also `EZLLM_TRUSTED_PROXIES`), default `private`; `internal/server/clientip.go` `sourceIP` reads `X-Forwarded-For` from the right past trusted hops, never `X-Real-IP`. It feeds the sign-in limiter and the ledger's `ip`, never an allow decision.
 - App names are lowercase (`ezllm`). The dashboard's brand row is
   `web/src/ez/Brand.tsx`, with the shared ez icon.
 

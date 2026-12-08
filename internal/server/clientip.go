@@ -2,24 +2,71 @@ package server
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 )
 
-// ParseTrustedProxies reads EZLLM_TRUSTED_PROXIES: a comma-separated list of
-// IPs or CIDRs (e.g. "172.18.0.0/16, 10.0.0.5"). Empty means none, so
-// forwarding headers are never believed. A malformed entry is an error: a
-// typo silently trusting nothing (or everything) is worse than a failed boot.
+// DefaultTrustedProxies is the ez standard default: any private or loopback
+// peer is a reverse proxy, so ezllm works behind a proxy on the same Docker
+// network or LAN with nothing set.
+const DefaultTrustedProxies = "private"
+
+// privateProxies is what "private" expands to.
+var privateProxies = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
+// ResolveTrustedProxies picks the setting: EZLLM_TRUSTED_PROXIES (ezllm's own
+// prefix) wins over TRUSTED_PROXIES (the ez-series name); with neither set
+// the default is "private". It returns the parsed list and the effective
+// value, for the startup log.
+func ResolveTrustedProxies(ezllmValue, genericValue string) ([]netip.Prefix, string, error) {
+	v := strings.TrimSpace(ezllmValue)
+	if v == "" {
+		v = strings.TrimSpace(genericValue)
+	}
+	if v == "" {
+		v = DefaultTrustedProxies
+	}
+	p, err := ParseTrustedProxies(v)
+	return p, v, err
+}
+
+// LogTrustedProxies states the effective setting once at startup (info), so
+// nobody is surprised which peers may set the caller address.
+func LogTrustedProxies(log *slog.Logger, setting string) {
+	log.Info("client IP: X-Forwarded-For is read from trusted proxies only", "trusted_proxies", setting)
+}
+
+// ParseTrustedProxies reads a comma-separated list of IPs, CIDRs and the
+// keyword "private" (e.g. "private, 203.0.113.10"). "none" alone means no
+// proxies, so forwarding headers are never believed; an empty string means the
+// same. A malformed entry is an error: a typo silently trusting nothing (or
+// everything) is worse than a failed boot.
 func ParseTrustedProxies(s string) ([]netip.Prefix, error) {
+	if strings.EqualFold(strings.TrimSpace(s), "none") {
+		return nil, nil
+	}
 	var out []netip.Prefix
 	for _, f := range strings.Split(s, ",") {
 		f = strings.TrimSpace(f)
-		if f == "" {
+		switch {
+		case f == "":
 			continue
-		}
-		if strings.Contains(f, "/") {
+		case strings.EqualFold(f, "private"):
+			out = append(out, privateProxies...)
+			continue
+		case strings.EqualFold(f, "none"):
+			return nil, fmt.Errorf("trusted proxy %q: none must be the only value", f)
+		case strings.Contains(f, "/"):
 			p, err := netip.ParsePrefix(f)
 			if err != nil {
 				return nil, fmt.Errorf("trusted proxy %q: %w", f, err)
@@ -47,43 +94,48 @@ func (s *Server) isTrustedProxy(a netip.Addr) bool {
 	return false
 }
 
-// sourceIP is the caller address the auth rate limiter keys on. Forwarding
-// headers are believed ONLY when the socket peer is a configured trusted
-// proxy; then X-Forwarded-For is walked right to left past trusted hops and
-// the first untrusted address is the client (the leftmost entries are
-// whatever the client sent and are never trusted). Without trusted proxies
-// it is the socket peer, so a client cannot dodge the limiter by inventing
-// headers — and behind a proxy, every client no longer shares the proxy's
-// one bucket.
+// sourceIP is the caller address: the key of the sign-in rate limiter and the
+// ledger's calls.ip. X-Forwarded-For is believed ONLY when the socket peer is
+// a trusted proxy; then it is walked right to left past trusted hops and the
+// first untrusted address is the client (the leftmost entries are whatever
+// the client sent). When every hop is trusted, the leftmost is the client (a
+// LAN caller behind a LAN proxy). X-Real-IP is never read: a proxy that does
+// not set it passes the client's own value through. Without a trusted peer it
+// is the socket peer, so a client cannot pick its address by inventing headers.
 //
-// This is a security decision, unlike clientIP (ledger attribution), which
-// takes headers at face value.
+// It is for rate limits and attribution only, never for an allow decision.
 func (s *Server) sourceIP(r *http.Request) string {
 	peer := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(peer); err == nil {
 		peer = host
 	}
 	pa, err := netip.ParseAddr(peer)
-	if err != nil || len(s.trustedProxies) == 0 || !s.isTrustedProxy(pa) {
+	if err != nil {
+		return peer
+	}
+	peer = pa.Unmap().String()
+	if !s.isTrustedProxy(pa) {
 		return peer
 	}
 	var hops []string
 	for _, v := range r.Header.Values("X-Forwarded-For") {
 		hops = append(hops, strings.Split(v, ",")...)
 	}
+	leftmost := ""
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 		if err != nil {
 			// A malformed hop: stop rather than skip, or a junk entry would
 			// let the walk reach client-controlled addresses.
-			break
+			return peer
 		}
 		if !s.isTrustedProxy(a) {
 			return a.Unmap().String()
 		}
+		leftmost = a.Unmap().String()
 	}
-	if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-Ip"))); err == nil && len(hops) == 0 {
-		return a.Unmap().String()
+	if leftmost != "" {
+		return leftmost
 	}
 	return peer
 }

@@ -32,9 +32,9 @@ services:
       # Settings; otherwise the dashboard control is locked. No value = UTC.
       # TZ is not used.
       EZLLM_USAGE_TZ: UTC
-      # Reverse proxies whose X-Forwarded-For the sign-in limiter trusts. Set it
-      # behind any proxy, or every client shares the proxy's limit.
-      # EZLLM_TRUSTED_PROXIES: 172.18.0.0/16
+      # Whose X-Forwarded-For gives the client IP. Default: private and
+      # loopback peers. A proxy elsewhere: its address or CIDR. none = off.
+      # TRUSTED_PROXIES: private
       # EZLLM_LOG_LEVEL: info        # debug | info | warn | error
       # EZLLM_LOG_COLOR: auto        # auto | always | never
       # The image already sets these two; change them only with the mounts.

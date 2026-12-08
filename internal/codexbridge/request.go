@@ -25,7 +25,8 @@ type Request struct {
 	Input          []UserInput
 
 	// Tools are the client's function tools (stage 2): declared to Codex as
-	// dynamicTools, called by the model from code-mode, answered by the client.
+	// one dynamicTools namespace, called by the model directly, answered by
+	// the client.
 	Tools []ToolSpec
 	// ToolResults are the trailing tool messages, by tool_call_id: present
 	// when this request continues a turn that stopped on tool calls.

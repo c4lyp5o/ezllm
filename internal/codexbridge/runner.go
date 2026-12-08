@@ -47,18 +47,55 @@ const SandboxPolicy = "workspace-write"
 // independently controls which operations are allowed.
 const ApprovalPolicy = "never"
 
-// LockdownArgs is the argv tail for a Codex child. codeMode leaves the
-// code-mode host on: client tools are reachable only through its JavaScript
-// isolate in 0.163.0 (§2.12), so it is on exactly for tool-bearing requests.
+// ToolNamespace is the dynamic-tools namespace the client's tools are
+// declared in. The catalog runs every model code-mode-only, which hides plain
+// function tools inside the JavaScript exec tool; a namespace listed in
+// features.code_mode.direct_only_tool_namespaces stays a direct model tool
+// instead (measured on 0.174.0: calls arrive as call_* ids with namespace
+// "client", not exec-* ids from a script).
+const ToolNamespace = "client"
+
+// ToolOutputTokenLimit replaces the catalog's 10,000-token truncation of each
+// tool result. Codex keeps a result's head and tail and drops the middle
+// without telling the model: measured on 0.174.0, a 1,500-line read with the
+// answer in its middle came back wrong 3 times out of 3, and right with the
+// limit raised. A direct API call never cuts a tool result, and the client
+// sizes its own tool output, so the limit is set past every catalog context
+// window (872k): in effect, off.
+const ToolOutputTokenLimit = 1_000_000
+
+// LockdownArgs is the argv tail for a Codex child. codeMode marks a
+// tool-bearing request: the client's namespace is a direct model tool, tool
+// results keep up to ToolOutputTokenLimit tokens, and the code-mode host stays
+// on as the fallback route to the tools should a CLI ignore the direct-only
+// setting (without either, the model reports it has no tools).
 func LockdownArgs(codeMode bool) []string {
-	args := make([]string, 0, 2*len(LockdownFeatures)+4)
+	args := make([]string, 0, 2*len(LockdownFeatures)+10)
 	for _, f := range LockdownFeatures {
 		if codeMode && f == "code_mode_host" {
 			continue
 		}
 		args = append(args, "--disable", f)
 	}
-	return append(args, "-c", fmt.Sprintf("approval_policy=%q", ApprovalPolicy), "-c", "tools.web_search=false", "-c", `web_search="disabled"`)
+	args = append(args, "-c", fmt.Sprintf("approval_policy=%q", ApprovalPolicy), "-c", "tools.web_search=false", "-c", `web_search="disabled"`)
+	if codeMode {
+		args = append(args, "-c", fmt.Sprintf("features.code_mode.direct_only_tool_namespaces=[%q]", ToolNamespace),
+			"-c", fmt.Sprintf("tool_output_token_limit=%d", ToolOutputTokenLimit))
+	}
+	return args
+}
+
+// dynamicTools declares the client's tools as one namespace (the app-server's
+// DynamicToolSpec namespace variant). The model calls them by their own
+// names; item/tool/call reports the tool and the namespace separately.
+func dynamicTools(tools []ToolSpec) []map[string]any {
+	specs := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		specs = append(specs, map[string]any{"type": "function", "name": t.Name,
+			"description": t.Description, "inputSchema": t.Parameters})
+	}
+	return []map[string]any{{"type": "namespace", "name": ToolNamespace,
+		"description": "Tools of the caller's application. They run on the caller's machine.", "tools": specs}}
 }
 
 // Runner spawns one app-server child per request (claude-bridge's shape): a
@@ -341,7 +378,8 @@ func (r *Runner) Session(ctx context.Context, fn func(ctx context.Context, c *rp
 }
 
 // toolBatchWindow is how long the bridge waits after a tool call for siblings
-// (Promise.all in the model's script) before returning the batch.
+// (parallel calls, or Promise.all in a code-mode script) before returning the
+// batch.
 const toolBatchWindow = 250 * time.Millisecond
 
 // A stalled sink can retain at most one delivery batch plus this pending
@@ -546,8 +584,9 @@ func (t *turnState) onRequest(id json.RawMessage, method string, params json.Raw
 }
 
 // toolArguments renders a call's arguments as the JSON text OpenAI expects.
-// The code-mode script may pass an object or a string (its tool methods take
-// either); a string that already holds JSON passes through.
+// A direct call passes an object; a code-mode script may pass an object or a
+// string (its tool methods take either); a string that already holds JSON
+// passes through.
 func toolArguments(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil && json.Valid([]byte(s)) && strings.HasPrefix(strings.TrimSpace(s), "{") {
@@ -724,12 +763,7 @@ func (r *Runner) runAppServer(ctx context.Context, req Request, sink func(Delta)
 		"baseInstructions": req.Instructions,
 	}
 	if tools {
-		specs := make([]map[string]any, 0, len(req.Tools))
-		for _, t := range req.Tools {
-			specs = append(specs, map[string]any{"type": "function", "name": t.Name,
-				"description": t.Description, "inputSchema": t.Parameters})
-		}
-		thread["dynamicTools"] = specs
+		thread["dynamicTools"] = dynamicTools(req.Tools)
 	}
 	var raw json.RawMessage
 	if lease != nil {

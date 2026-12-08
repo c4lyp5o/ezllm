@@ -3,6 +3,7 @@ package codexbridge
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,7 +123,7 @@ func TestLiveTurnUnderLandlock(t *testing.T) {
 	}
 }
 
-// A real client-tool round trip: the model calls get_weather from code-mode,
+// A real client-tool round trip: the model calls get_weather,
 // the call comes back as a tool call, and the follow-up resumes the same child.
 func TestLiveToolRoundTripWithContinuation(t *testing.T) {
 	r := liveSandboxedRunner(t)
@@ -148,6 +149,41 @@ func TestLiveToolRoundTripWithContinuation(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "31") {
 		t.Fatalf("the answer ignores the tool result: %q (calls %+v)", res.Text, res.ToolCalls)
+	}
+	t.Logf("answer %q usage %+v", res.Text, res.Usage)
+}
+
+// A client tool is a direct model tool, and a long result reaches the model
+// whole: with the catalog's 10,000-token truncation Codex dropped the middle of
+// this 1,500-line read and the model named a wrong word (0 of 3, 0.174.0).
+func TestLiveLongToolResultReachesTheModelWhole(t *testing.T) {
+	r := liveSandboxedRunner(t)
+	req := Request{Model: "gpt-6-luna", Instructions: DefaultInstructions + " Use the provided tools to read files.",
+		Input: []UserInput{{Type: "text", Text: "Use read_file to read big.txt, then tell me the FINAL-WORD written in it. Answer with just the word."}},
+		Tools: []ToolSpec{{Name: "read_file", Description: "Read a file. Returns its whole text.",
+			Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`)}}}
+	res, err := r.Run(context.Background(), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.ToolCalls) != 1 || res.ToolCalls[0].Name != "read_file" || strings.HasPrefix(res.ToolCalls[0].ID, "exec-") {
+		t.Fatalf("want one direct read_file call, got text=%q calls=%+v", res.Text, res.ToolCalls)
+	}
+	var big strings.Builder
+	for i := 1; i <= 1500; i++ {
+		if i == 750 {
+			fmt.Fprintf(&big, "line %d: FINAL-WORD: MARIGOLD\n", i)
+			continue
+		}
+		fmt.Fprintf(&big, "line %d: the quick brown fox jumps over the lazy dog %d\n", i, i)
+	}
+	req.ToolResults = map[string]string{res.ToolCalls[0].ID: big.String()}
+	res, err = r.Run(context.Background(), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "MARIGOLD") {
+		t.Fatalf("the middle of the result never reached the model: %q", res.Text)
 	}
 	t.Logf("answer %q usage %+v", res.Text, res.Usage)
 }

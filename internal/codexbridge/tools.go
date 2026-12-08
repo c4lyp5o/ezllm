@@ -8,10 +8,9 @@ import (
 )
 
 // Continuation (operator decision §4.6): a turn that stops on client tool calls
-// keeps its child alive, the model's code-mode script blocked on the pending
-// calls. The follow-up request — the client's tool results, matched by
-// tool_call_id — answers those calls and the same script resumes with its
-// state intact. A parked turn holds no concurrency slot; it is bounded by
+// keeps its child alive, the model's turn blocked on the pending calls. The
+// follow-up request — the client's tool results, matched by tool_call_id —
+// answers those calls and the same turn resumes with its state intact. A parked turn holds no concurrency slot; it is bounded by
 // ToolHold and MaxParked, and a follow-up that finds nothing parked falls back
 // to the stateless transcript replay.
 

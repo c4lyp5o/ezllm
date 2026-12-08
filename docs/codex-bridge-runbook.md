@@ -41,7 +41,7 @@ folder, as a **kernel guarantee** instead of a promise from Codex's code. With c
 `apply_patch` is unreachable, so the guarantee holds without Landlock.
 Measurements: [design](design/codex-subscription-design.md) §2.5 and §2.12.
 When Landlock is available, **every** Codex child runs inside it, text-only
-requests included; tools additionally switch the code-mode runtime on.
+requests included; tools additionally leave the code-mode runtime on, as a fallback route to them.
 
 ### What works where
 
@@ -156,10 +156,16 @@ mode and caller guidance sustained long runs with sol and astra. Terra's
 subscription default effort is `low`; the bridge forwards the client's
 `reasoning_effort` unchanged. For long autonomous caller-tool work, route to
 `gpt-6.1-sol` (or `gpt-6-astra`); longer runs consume more subscription quota.
-Caller tools exist only through code mode: without `code_mode_host` the model cannot see
-them.
+The catalog runs every model code-mode-only. The bridge declares caller tools as one
+`client` namespace and lists it in `features.code_mode.direct_only_tool_namespaces`, so
+the model calls them directly. Code mode stays on for tool requests: measured on 0.174.0,
+a CLI that ignored the direct-only setting with code mode off left the model with no tools
+("the read-file tool is unavailable").
 
 ### Zero-token steps and usage attribution
+
+Since caller tools became direct (see above), each tool call is a model step of its own.
+This section describes code mode, the fallback, and the CLIs before 0.174.0.
 
 In code mode the model calls caller tools from a JavaScript script. Each awaited
 call reaches the caller as its own request; when the result comes back, the
@@ -235,25 +241,34 @@ Every setting: [environment.md](environment.md).
 
 Send ordinary OpenAI `tools`. What happens behind the bridge:
 
-1. The client's function tools are declared to Codex as dynamic tools. The model calls
-   them from inside its code-mode JavaScript
-   (`await tools.get_weather({city: "KL"})`), which runs in a V8 isolate with no
-   file system, network or process access, inside the Landlock domain.
+1. The client's function tools are declared to Codex as dynamic tools, in one
+   namespace named `client` that is a direct model tool. The model calls them by
+   their own names, as ordinary function calls. Should a CLI ignore the
+   direct-only setting, the model reaches them from code-mode JavaScript
+   instead (`await tools.get_weather({city: "KL"})`), which runs in a V8 isolate
+   with no file system, network or process access, inside the Landlock domain.
 2. Each call comes back to the client as a normal `tool_calls` entry,
-   `finish_reason: "tool_calls"`. Calls the script makes together
-   (`Promise.all`) arrive together in one response.
-3. **Continuation:** the Codex child stays alive with the script paused on the
+   `finish_reason: "tool_calls"`. Calls the model makes together arrive together
+   in one response.
+3. **Continuation:** the Codex child stays alive with the turn paused on the
    pending calls. Your next request — the usual one carrying the `tool` messages,
-   matched by `tool_call_id` — answers those calls, and the **same script
-   resumes**, its variables intact. A script that awaits one result before making
-   the next call simply stops twice.
-4. A paused turn is held for **10 minutes**, at most **8** at once (the oldest is
+   matched by `tool_call_id` — answers those calls, and the **same turn
+   resumes**. A turn that waits for one result before making the next call simply
+   stops twice.
+4. Tool results reach the model whole, as with a direct API call
+   (`tool_output_token_limit` is set to 1,000,000 tokens, past every context window).
+   The catalog's own limit is 10,000: Codex keeps a longer result's start and end,
+   drops the middle and does not tell the model. Measured on 0.174.0 with
+   `gpt-6-luna`, a 1,500-line read with the answer in its middle came back wrong 3
+   times out of 3 at 10,000 and right 3 times out of 3 at 60,000. Your client sizes
+   its own results.
+5. A paused turn is held for **10 minutes**, at most **8** at once (the oldest is
    dropped). A follow-up that finds nothing held — expired, dropped, or the bridge
    restarted — still works: the bridge replays the conversation, calls and
    results included, as a transcript on a fresh child. Correct, but slower and
-   without the paused script's state. `/status` → `parked_tool_turns` shows how
+   without the paused turn's state. `/status` → `parked_tool_turns` shows how
    many are waiting. Shutting ezllm down reaps every paused turn's child.
-5. A request's 300-second budget covers the wait for a free slot as well as the
+6. A request's 300-second budget covers the wait for a free slot as well as the
    run (a full bridge answers 504 instead of queueing forever). Cancelling a
    request ends its child even when the CLI or the client has stopped reading;
    a stream write the client leaves undrained for 60 seconds ends the request.

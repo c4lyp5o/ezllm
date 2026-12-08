@@ -8,8 +8,10 @@ import (
 	"strings"
 )
 
-// Request is the subset of an Anthropic Messages request this hop honours. Anything
-// else arrives as Unsupported and is refused before a process is spawned (see
+// Request is the subset of an Anthropic Messages request this hop honours.
+// Fields it cannot honour safely (server tools, parallel_tool_calls) are refused
+// as Unsupported before a process is spawned; sampling controls and metadata are
+// dropped, as subscription routes reject them (see
 // docs/design/claude-subscription-design.md).
 //
 // Tools and ToolChoice stay raw: they reach upstream through the extra body
@@ -24,6 +26,13 @@ type Request struct {
 	Stop       []string        `json:"stop_sequences,omitempty"`
 	Tools      json.RawMessage `json:"tools,omitempty"`
 	ToolChoice json.RawMessage `json:"tool_choice,omitempty"`
+	// Thinking and OutputConfig pass through as the client sent them, as on
+	// the Messages API: thinking (adaptive, display, …) and output_config
+	// (effort, format). Dropping them ran every request at the CLI's own
+	// effort: measured on CLI 2.1.332, Haiku 5.5 at effort low and max gave
+	// the same answer in 137 and 139 output tokens.
+	Thinking     json.RawMessage `json:"thinking,omitempty"`
+	OutputConfig json.RawMessage `json:"output_config,omitempty"`
 }
 
 // Message is one conversation turn. Content stays raw: string or block array both
@@ -199,6 +208,12 @@ func BuildExtraBody(req Request) (string, error) {
 	if len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null" {
 		body["tool_choice"] = req.ToolChoice
 	}
+	if present(req.Thinking) {
+		body["thinking"] = req.Thinking
+	}
+	if present(req.OutputConfig) {
+		body["output_config"] = req.OutputConfig
+	}
 	out, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("claude-bridge: cannot encode upstream body: %w", err)
@@ -307,4 +322,25 @@ func ConversationSessionID(system string, req Request) string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func present(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
+}
+
+// effortLevels are the Messages API's output_config.effort values.
+var effortLevels = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
+// Effort is the client's output_config.effort when it is one of the API's
+// levels, else "". The CLI is told this level, or to send none (the model's
+// API default) when the client set none: the CLI's own default differs from
+// the API's on some models (medium against high on Sonnet 5.5).
+func (r Request) Effort() string {
+	var oc struct {
+		Effort string `json:"effort"`
+	}
+	if !present(r.OutputConfig) || json.Unmarshal(r.OutputConfig, &oc) != nil || !effortLevels[oc.Effort] {
+		return ""
+	}
+	return oc.Effort
 }

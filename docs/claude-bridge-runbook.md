@@ -67,6 +67,14 @@ boot reports it qualified; any other version still boots and is reported `unqual
 Client tools pass through to upstream unchanged and come back as `tool_use` under
 their own names; nothing runs inside the bridge or the CLI. The client executes its
 tools and sends `tool_result`s on the next request, as with any Messages endpoint.
+`thinking` and `output_config` (effort, format) also pass through as you send them.
+The CLI is told your `output_config.effort`. Without one it sends none, so the model's
+API default applies, not Claude Code's own default (medium on Sonnet 5.5, where the API's
+is high). Measured on CLI 2.1.332 with Haiku 5.5: effort `low` answered with no
+thinking in 123 output tokens, and `max` thought first, in 368. Before, both ran at the
+CLI's default (137 and 139). `temperature` and `top_p` are still dropped: subscription
+routes reject them.
+
 OpenAI chat clients work through ezllm's normal translation. Only the newest
 two `cache_control` markers survive (native spends two of upstream's four).
 

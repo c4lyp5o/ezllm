@@ -325,3 +325,38 @@ func TestExtraBodyKeepsToolMarkerWithinBudget(t *testing.T) {
 		t.Errorf("two markers fit the budget and must both survive: %s", b)
 	}
 }
+
+// thinking and output_config reach upstream as the client sent them, and the
+// CLI is told the client's effort, or to send none so the API default applies.
+func TestThinkingAndEffortReachUpstream(t *testing.T) {
+	req, err := ParseRequest([]byte(`{"model":"claude-haiku-5-5","max_tokens":64,` +
+		`"thinking":{"type":"adaptive","display":"summarized"},"output_config":{"effort":"max"},` +
+		`"messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["thinking"]) != `{"type":"adaptive","display":"summarized"}` || string(got["output_config"]) != `{"effort":"max"}` {
+		t.Fatalf("extra body thinking=%s output_config=%s", got["thinking"], got["output_config"])
+	}
+	envOf := func(effort string) map[string]string {
+		m := map[string]string{}
+		for _, kv := range (&Runner{ConfigDir: "/claude-sub"}).childEnv("/tmp/run", 0, effort) {
+			k, v, _ := strings.Cut(kv, "=")
+			m[k] = v
+		}
+		return m
+	}
+	if env := envOf(req.Effort()); env["CLAUDE_CODE_EFFORT_LEVEL"] != "max" || env["CLAUDE_CODE_ALWAYS_ENABLE_EFFORT"] != "1" {
+		t.Fatalf("effort max: env %v", env)
+	}
+	if env := envOf(""); env["CLAUDE_CODE_EFFORT_LEVEL"] != "unset" {
+		t.Fatalf("no effort: CLAUDE_CODE_EFFORT_LEVEL=%q, want unset (the API default)", env["CLAUDE_CODE_EFFORT_LEVEL"])
+	}
+	if (Request{OutputConfig: json.RawMessage(`{"effort":"loud"}`)}).Effort() != "" {
+		t.Fatal("an effort the API does not define reached the CLI environment")
+	}
+}

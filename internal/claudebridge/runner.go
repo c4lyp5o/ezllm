@@ -139,7 +139,7 @@ func (r *Runner) Run(ctx context.Context, req Request, alias string, sink func(F
 	}
 	cmd := exec.Command(r.Bin, argv...)
 	cmd.Dir = tmp
-	cmd.Env = r.childEnv(tmp, req.MaxTokens)
+	cmd.Env = r.childEnv(tmp, req.MaxTokens, req.Effort())
 	bridgeutil.SetProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()

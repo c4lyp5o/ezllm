@@ -60,7 +60,7 @@ func (r *Runner) deadlineErr(err error, tb *bridgeutil.TailBuffer, at int) error
 // an inherited ANTHROPIC_BASE_URL would silently redirect it. HOME points at
 // the per-request temp dir so nothing reads or writes the operator's ~/.claude
 // state.
-func (r *Runner) childEnv(tmp string, maxTokens int) []string {
+func (r *Runner) childEnv(tmp string, maxTokens int, effort string) []string {
 	env := make([]string, 0, 32)
 	for _, kv := range os.Environ() {
 		key, _, ok := strings.Cut(kv, "=")
@@ -80,6 +80,16 @@ func (r *Runner) childEnv(tmp string, maxTokens int) []string {
 	if maxTokens > 0 {
 		env = append(env, "CLAUDE_CODE_MAX_OUTPUT_TOKENS="+strconv.Itoa(maxTokens))
 	}
+	// The client's effort, or none at all: "unset" makes the CLI send no
+	// effort level, so the model's API default applies (Claude Code docs,
+	// CLAUDE_CODE_EFFORT_LEVEL). ALWAYS_ENABLE sends it for model ids the CLI
+	// does not know as effort-capable.
+	if effort == "" {
+		effort = "unset"
+	} else {
+		env = append(env, "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT=1")
+	}
+	env = append(env, "CLAUDE_CODE_EFFORT_LEVEL="+effort)
 	return env
 }
 

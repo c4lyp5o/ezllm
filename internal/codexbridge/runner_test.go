@@ -239,3 +239,30 @@ func TestMissingBinaryIs503(t *testing.T) {
 		t.Fatalf("err = %v, want 503 binary_missing", err)
 	}
 }
+
+// The client's reasoning effort reaches the child as config: Codex 0.174.0
+// does not apply turn/start's effort on its own. No effort, no override.
+func TestEffortIsSetAsChildConfig(t *testing.T) {
+	for _, cache := range []bool{false, true} {
+		for _, effort := range []string{"high", ""} {
+			t.Run(fmt.Sprintf("cache=%t/effort=%q", cache, effort), func(t *testing.T) {
+				r, home := fakeRunner(t, "ok")
+				r.ForkCache = cache
+				req := simpleRequest()
+				req.Effort = effort
+				if _, err := r.Run(context.Background(), req, nil); err != nil {
+					t.Fatal(err)
+				}
+				args, _, _, _ := readStarted(t, home)
+				joined := strings.Join(args, " ")
+				has := strings.Contains(joined, "model_reasoning_effort=")
+				if effort == "" && has {
+					t.Fatalf("no effort requested, yet the child got one: %v", args)
+				}
+				if effort != "" && !strings.Contains(joined, `-c model_reasoning_effort="high"`) {
+					t.Fatalf("child args %v: effort high is missing", args)
+				}
+			})
+		}
+	}
+}

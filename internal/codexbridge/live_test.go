@@ -188,6 +188,22 @@ func TestLiveLongToolResultReachesTheModelWhole(t *testing.T) {
 	t.Logf("answer %q usage %+v", res.Text, res.Usage)
 }
 
+// The client's reasoning effort reaches the model. With effort only on
+// turn/start, gpt-6-luna at "high" reasoned for 0 tokens and miscounted (0 of
+// 3, 0.174.0); as child config it reasons and counts right.
+func TestLiveEffortReachesTheModel(t *testing.T) {
+	r := liveRunner(t)
+	res, err := r.Run(context.Background(), Request{Model: "gpt-6-luna", Instructions: DefaultInstructions, Effort: "high",
+		Input: []UserInput{{Type: "text", Text: "How many integers between 1 and 10000 are divisible by 7 or 11 but not by both? Answer with the number only."}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Usage.ReasoningTokens == 0 || !strings.Contains(res.Text, "2079") {
+		t.Fatalf("effort high did not reach the model: text=%q usage=%+v", res.Text, res.Usage)
+	}
+	t.Logf("answer %q usage %+v", res.Text, res.Usage)
+}
+
 // Code-mode on + Landlock: asking for file writes (apply_patch is still
 // declared inside code-mode) leaves nothing behind.
 func TestLiveSentinelWithCodeModeOn(t *testing.T) {

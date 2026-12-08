@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -229,6 +230,12 @@ type spawnOpts struct {
 	tools        bool
 	experimental bool
 	workRoot     string
+	// effort is the request's reasoning effort, set as the child's
+	// model_reasoning_effort. turn/start's effort alone is not applied:
+	// measured on 0.174.0 with gpt-6-luna, effort "high" on the turn gave 0
+	// reasoning tokens and a wrong answer 3 times out of 3; the same effort as
+	// config gave 57-70 reasoning tokens and the right answer 4 times out of 4.
+	effort string
 }
 
 // spawn starts the child and completes the initialize handshake.
@@ -251,6 +258,9 @@ func (r *Runner) spawn(ctx context.Context, opts spawnOpts, onNotify func(string
 	}
 
 	bin, args := r.Bin, append([]string{"app-server", "--stdio"}, LockdownArgs(opts.tools)...)
+	if opts.effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(opts.effort))
+	}
 	env := childEnv(home, r.CodexHome)
 	if r.Sandbox != nil {
 		bin, args = r.Sandbox.wrap(bin, args, tmp, r.CodexHome)
@@ -733,7 +743,7 @@ func (r *Runner) runAppServer(ctx context.Context, req Request, sink func(Delta)
 		handler = st.onRequest
 	}
 	lease := r.borrowTemplate(req)
-	opts := spawnOpts{tools: tools, experimental: r.NativeHistory}
+	opts := spawnOpts{tools: tools, experimental: r.NativeHistory, effort: req.Effort}
 	if lease != nil {
 		opts.workRoot, opts.experimental = lease.root, true
 		st.threadID = "awaiting-fork" // ignore parent startup notifications

@@ -300,8 +300,13 @@ whole turn. The sum is exact; the split between the two requests is not.
 | --- | --- |
 | `response_format: {type: "json_schema", json_schema: {schema}}` | the schema constrains the final message (`turn/start outputSchema`; `--output-schema` on the exec fallback) |
 | `response_format: {type: "json_object"}` | an instruction to answer with one JSON object — no schema exists to enforce |
-| `reasoning_effort` (or `reasoning.effort`) | the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does |
+| `reasoning_effort` (or `reasoning.effort`) | the child's `model_reasoning_effort`, and the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does |
 | `reasoning.summary`: `auto` (default) · `concise` · `detailed` · `none` | Codex's reasoning summaries stream as `reasoning_content` (chat delta and message), before the answer |
+
+Effort is set as config because Codex 0.174.0 does not apply `turn/start`'s
+effort on its own. Measured with `gpt-6-luna` at `high`: effort only on the turn
+gave 0 reasoning tokens and a wrong count 3 times out of 3; as config it gave
+57–70 reasoning tokens and the right count 4 times out of 4.
 
 Summaries appear only when the model reasons enough to summarize: a trivial
 prompt at low effort produces none. `max_tokens`, `temperature`, `top_p` and

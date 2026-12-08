@@ -11,6 +11,9 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Long tool results reach ChatGPT models whole.** Codex cut each tool result to 10,000
   tokens by dropping its middle, without telling the model, so a long file read could
   get a confident wrong answer. Results now pass whole, as with a direct API call.
+- **`reasoning_effort` works on ChatGPT models.** Codex ignored the effort the bridge
+  sent with each turn, so `high` reasoned no more than the default. Effort is now set
+  as the Codex child's config, where it takes effect.
 
 ## v2.4.0 — Client IP behind a proxy
 

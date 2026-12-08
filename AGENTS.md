@@ -56,6 +56,7 @@ compression, a SQLite usage ledger, and an embedded operator dashboard
   `master` is released code. Merging to `development` publishes `:development` to
   GHCR; only `master` moves `:latest` (DEVELOPER.md § Branches and releases).
 - No commits, pushes, merges, tags, releases or deploys without the owner's OK.
+- **Compose (ez standard)**: `compose.example.yml` is the only committed compose file and stays proxy-neutral: published image, published port, `.env`, one data mount, no Traefik/Caddy/nginx labels, networks or hostnames. Proxy details (HTTPS, client IP setting) go in the README's "Run behind a reverse proxy" section; real deployments live outside the repo.
 - App names are lowercase (`ezllm`). The dashboard's brand row is
   `web/src/ez/Brand.tsx`, with the shared ez icon.
 

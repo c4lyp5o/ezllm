@@ -63,6 +63,58 @@ func (c claudeModel) rejectsForcedTools() bool {
 	return false
 }
 
+// effortOrder is the Messages API's output_config.effort scale, lowest first.
+var effortOrder = []string{"low", "medium", "high", "xhigh", "max"}
+
+// effortLevels are the output_config.effort values the model accepts, per the
+// effort page of the Claude docs: every level on Fable, Mythos, Opus 4.7+,
+// Sonnet 5+ and Haiku 5.5+; no xhigh on Opus 4.6 and Sonnet 4.6; neither xhigh
+// nor max on Opus 4.5. nil: the model has no effort parameter.
+func (c claudeModel) effortLevels() map[string]bool {
+	all := map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+	switch {
+	case c.frontier(),
+		c.family == "opus" && c.atLeast(4, 7),
+		c.family == "sonnet" && c.atLeast(5, 0),
+		c.family == "haiku" && c.atLeast(5, 5):
+		return all
+	case c.family == "opus" && c.major == 4 && c.minor == 6, c.family == "sonnet" && c.major == 4 && c.minor == 6:
+		delete(all, "xhigh")
+		return all
+	case c.family == "opus" && c.major == 4 && c.minor == 5:
+		delete(all, "xhigh")
+		delete(all, "max")
+		return all
+	}
+	return nil
+}
+
+// messagesEffort maps a chat or Responses reasoning effort onto the model's
+// output_config.effort: minimal and none become low (the API's floor), and a
+// level the model lacks becomes the highest it has below it, as Claude Code
+// does. "" means send none, so the model's default applies.
+func (c claudeModel) messagesEffort(effort string) string {
+	levels := c.effortLevels()
+	if levels == nil {
+		return ""
+	}
+	if effort == "minimal" || effort == "none" {
+		effort = "low"
+	}
+	at := -1
+	for i, e := range effortOrder {
+		if e == effort {
+			at = i
+		}
+	}
+	for ; at >= 0; at-- {
+		if levels[effortOrder[at]] {
+			return effortOrder[at]
+		}
+	}
+	return ""
+}
+
 // thinksByDefault: the model runs adaptive thinking when the request names
 // none, so asking for a summarized display changes visibility only. On
 // Opus 4.7/4.8 and the 4.6 models a thinking parameter would turn it on.

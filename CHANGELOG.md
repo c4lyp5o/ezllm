@@ -17,6 +17,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Claude subscription honours effort and thinking.** `output_config` and `thinking`
   now pass through the Claude bridge, and the CLI uses your effort, or the model's API
   default when you send none. Before, every request ran at Claude Code's own effort.
+- **`reasoning_effort` reaches Claude models from chat clients.** Translation maps it to
+  `output_config.effort` on models that take one, instead of dropping it.
 - **`verbosity` reaches ChatGPT models.** `low`, `medium` or `high` is now passed to
   Codex instead of dropped; any other value is refused.
 

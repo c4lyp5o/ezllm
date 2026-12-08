@@ -267,6 +267,11 @@ type messagesOutRequest struct {
 	Tools         []AnthropicTool      `json:"tools,omitempty"`
 	ToolChoice    *AnthropicToolChoice `json:"tool_choice,omitempty"`
 	Thinking      *messagesThinking    `json:"thinking,omitempty"`
+	OutputConfig  *messagesOutput      `json:"output_config,omitempty"`
+}
+
+type messagesOutput struct {
+	Effort string `json:"effort,omitempty"`
 }
 
 type messagesThinking struct {
@@ -532,6 +537,9 @@ func EncodeMessagesRequest(ir *RequestIR, upstreamModel string) ([]byte, error) 
 		}
 		if cm.rejectsForcedTools() {
 			unforceToolChoice(&out)
+		}
+		if e := cm.messagesEffort(ir.ReasoningEffort); e != "" {
+			out.OutputConfig = &messagesOutput{Effort: e}
 		}
 		if cm.thinksByDefault() && (out.ToolChoice == nil || out.ToolChoice.Type == "auto" || out.ToolChoice.Type == ToolChoiceNone) {
 			out.Thinking = &messagesThinking{Type: "adaptive", Display: "summarized"}

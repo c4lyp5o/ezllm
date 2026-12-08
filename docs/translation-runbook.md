@@ -59,6 +59,9 @@ to hand it back to the tests.
   next model.
 - Anthropic `thinking` blocks are dropped. ezllm adds no `cache_control`; the provider's
   own prefix caching still works.
+- `reasoning_effort` sent to a Claude model becomes `output_config.effort`. `minimal` and
+  `none` become `low`. A level the model lacks becomes the highest level it has below that
+  (`xhigh` runs as `high` on Sonnet 4.6). Models without effort get none.
 - A translated stream that stops early still shows `200`, as your app saw it. The row
   records `translated stream failed` or `translated stream truncated`.
 

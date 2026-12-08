@@ -4,6 +4,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.4.0 — Client IP behind a proxy
+
 - **Client IP works behind a proxy with nothing set.** The new default
   `TRUSTED_PROXIES=private` reads `X-Forwarded-For` from private and loopback peers,
   so a proxy on the same Docker network or LAN gives the sign-in limit and the usage

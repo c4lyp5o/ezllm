@@ -11,7 +11,18 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.3.2**
+**Current: v2.4.0**
+
+## v2.4.0 — 2026-12-08
+
+Client IP follows the ez standard. No schema change (still v39). Config: `TRUSTED_PROXIES`
+(default `private`) is new; `EZLLM_TRUSTED_PROXIES` still works and wins when both are set.
+
+- **Client IP:** `X-Forwarded-For` is read from trusted proxies only, walked from the
+  right; `X-Real-IP` is no longer read. The sign-in limit and the usage log's `ip` use
+  the same rule. If your proxy is on a public address, set `TRUSTED_PROXIES` to it.
+- **Docs:** `compose.example.yml` is proxy-neutral; the README covers running behind a
+  reverse proxy.
 
 ## v2.3.2 — 2026-12-06
 

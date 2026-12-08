@@ -58,6 +58,9 @@ func (r *Runner) runExec(ctx context.Context, req Request, sink func(Delta) erro
 	if req.Summary != "" {
 		args = append(args, "-c", "model_reasoning_summary="+strconv.Quote(req.Summary))
 	}
+	if req.Verbosity != "" {
+		args = append(args, "-c", "model_verbosity="+strconv.Quote(req.Verbosity))
+	}
 	if present(req.OutputSchema) {
 		schema := filepath.Join(tmp, "output-schema.json")
 		if err := os.WriteFile(schema, req.OutputSchema, 0o600); err != nil {

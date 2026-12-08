@@ -266,3 +266,23 @@ func TestEffortIsSetAsChildConfig(t *testing.T) {
 		}
 	}
 }
+
+// verbosity is an API parameter: it reaches the child as model_verbosity,
+// and a value the API does not define is refused, not dropped.
+func TestVerbosityReachesTheChild(t *testing.T) {
+	req, err := ParseRequest([]byte(`{"model":"gpt-6.1-sol","verbosity":"High","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil || req.Verbosity != "high" {
+		t.Fatalf("verbosity = %q, err %v", req.Verbosity, err)
+	}
+	if _, err := ParseRequest([]byte(`{"model":"gpt-6.1-sol","verbosity":"loud","messages":[{"role":"user","content":"hi"}]}`)); err == nil {
+		t.Fatal("verbosity loud was accepted")
+	}
+	r, home := fakeRunner(t, "ok")
+	if _, err := r.Run(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	args, _, _, _ := readStarted(t, home)
+	if !strings.Contains(strings.Join(args, " "), `-c model_verbosity="high"`) {
+		t.Fatalf("child args %v: verbosity high is missing", args)
+	}
+}

@@ -21,8 +21,11 @@ type Request struct {
 	Stream         bool
 	IncludeUsage   bool
 	Effort         string
-	Instructions   string
-	Input          []UserInput
+	// Verbosity is the client's verbosity (low, medium or high), set as the
+	// child's model_verbosity; empty keeps the catalog default.
+	Verbosity    string
+	Instructions string
+	Input        []UserInput
 
 	// Tools are the client's function tools (stage 2): declared to Codex as
 	// one dynamicTools namespace, called by the model directly, answered by
@@ -106,6 +109,7 @@ type chatRequest struct {
 	Stream          bool            `json:"stream"`
 	StreamOptions   *streamOptions  `json:"stream_options"`
 	ReasoningEffort string          `json:"reasoning_effort"`
+	Verbosity       string          `json:"verbosity"`
 	N               *int            `json:"n"`
 	Tools           json.RawMessage `json:"tools"`
 	ToolChoice      json.RawMessage `json:"tool_choice"`
@@ -200,6 +204,11 @@ func ParseRequest(body []byte) (Request, error) {
 	case "auto", "concise", "detailed", "none":
 	default:
 		return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("reasoning.summary %q must be auto, concise, detailed or none", req.Summary)}
+	}
+	switch req.Verbosity = strings.ToLower(strings.TrimSpace(cr.Verbosity)); req.Verbosity {
+	case "", "low", "medium", "high":
+	default:
+		return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("verbosity %q must be low, medium or high", cr.Verbosity)}
 	}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage

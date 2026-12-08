@@ -301,6 +301,7 @@ whole turn. The sum is exact; the split between the two requests is not.
 | `response_format: {type: "json_schema", json_schema: {schema}}` | the schema constrains the final message (`turn/start outputSchema`; `--output-schema` on the exec fallback) |
 | `response_format: {type: "json_object"}` | an instruction to answer with one JSON object — no schema exists to enforce |
 | `reasoning_effort` (or `reasoning.effort`) | the child's `model_reasoning_effort`, and the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does |
+| `verbosity`: `low` · `medium` · `high` | the child's `model_verbosity`; without it the catalog default (`low`) applies; any other value → 400 |
 | `reasoning.summary`: `auto` (default) · `concise` · `detailed` · `none` | Codex's reasoning summaries stream as `reasoning_content` (chat delta and message), before the answer |
 
 Effort is set as config because Codex 0.174.0 does not apply `turn/start`'s

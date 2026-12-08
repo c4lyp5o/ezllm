@@ -53,11 +53,11 @@ func (r *Runner) templateKey(req Request) ([32]byte, bool) {
 	// Canonical JSON preserves tool ordering and number precision, while ignoring
 	// whitespace and object-key order. Input is intentionally absent.
 	raw, err := json.Marshal(struct {
-		Model, Instructions, Effort, Summary string
-		Tools                                []ToolSpec
-		Schema                               json.RawMessage
-		Binary                               string
-	}{req.Model, req.Instructions, req.Effort, req.Summary, req.Tools, req.OutputSchema, binaryIdentity(r.Bin)})
+		Model, Instructions, Effort, Verbosity, Summary string
+		Tools                                           []ToolSpec
+		Schema                                          json.RawMessage
+		Binary                                          string
+	}{req.Model, req.Instructions, req.Effort, req.Verbosity, req.Summary, req.Tools, req.OutputSchema, binaryIdentity(r.Bin)})
 	if err != nil || len(raw) > 1<<20 {
 		return [32]byte{}, false
 	}

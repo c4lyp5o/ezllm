@@ -14,6 +14,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **`reasoning_effort` works on ChatGPT models.** Codex ignored the effort the bridge
   sent with each turn, so `high` reasoned no more than the default. Effort is now set
   as the Codex child's config, where it takes effect.
+- **`verbosity` reaches ChatGPT models.** `low`, `medium` or `high` is now passed to
+  Codex instead of dropped; any other value is refused.
 
 ## v2.4.0 — Client IP behind a proxy
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/c4lyp5o/ezllm/internal/bridgeutil"
 )
@@ -113,9 +114,10 @@ const bridgeAgent = "ezllm-bridge"
 // tools, and the CLI refuses a call to one as an unknown tool. The default agent
 // read files outside the workspace and searched the web without asking.
 // --json-schema returns its result through the CLI's finish tool, so a schema
-// turn lists that one. The body is empty: the CLI adds no system prompt of
-// its own.
-func writeAgent(work string, schema bool) error {
+// turn lists that one. The body is the client's system text, which the CLI
+// sends as the model's system instructions inside <System Prompt> tags. With
+// no system text the body is empty, and the CLI adds no such block.
+func writeAgent(work string, schema bool, system string) error {
 	tools := "[]"
 	if schema {
 		tools = "[finish]"
@@ -126,7 +128,27 @@ func writeAgent(work string, schema bool) error {
 	}
 	def := "---\nname: " + bridgeAgent + "\ndescription: Plain model access through ezllm, with no tools.\n" +
 		"tools: " + tools + "\nmainAgent: true\nsubagent: false\nmodel: inherit\ncommandExecutionPolicy: off\n---\n"
+	if system != "" {
+		def += agentBody(system) + "\n"
+	}
 	return os.WriteFile(filepath.Join(dir, bridgeAgent+".md"), []byte(def), 0o600)
+}
+
+// agentBody is system text as an agent body. The CLI turns a body line that
+// starts with "# " (after trimming) into an XML section, even inside a code
+// block, so a no-break space after the "#" keeps the line as written. The CLI
+// also trims the body, and a "---" block at its start stays text (measured,
+// 1.5.26).
+func agentBody(system string) string {
+	lines := strings.Split(system, "\n")
+	for i, line := range lines {
+		rest := strings.TrimLeftFunc(line, unicode.IsSpace)
+		if strings.HasPrefix(rest, "# ") && strings.TrimSpace(rest) != "#" {
+			at := len(line) - len(rest) + 1
+			lines[i] = line[:at] + "\u00a0" + line[at+1:]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // frame is one stdout NDJSON line.
@@ -193,7 +215,7 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 		}
 		defer os.RemoveAll(work)
 	}
-	if err := writeAgent(work, req.Adapter != nil); err != nil {
+	if err := writeAgent(work, req.Adapter != nil, req.System); err != nil {
 		return Result{}, fmt.Errorf("agy-bridge: cannot write the bridge agent: %w", err)
 	}
 

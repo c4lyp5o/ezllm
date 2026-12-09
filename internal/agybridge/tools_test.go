@@ -18,6 +18,30 @@ const lookupTools = `"tools":[{"type":"function","function":{"name":"lookup","de
 const lookupRequest = `{"model":"gemini-3.8-flash-low",` + lookupTools + `,"messages":[{"role":"user","content":"look up x"}]}`
 const lookupEnvelope = `{"content":null,"tool_calls":[{"name":"lookup","arguments":{"key":"x"}}]}`
 
+// Leading system messages are the system prompt; a later one stays in the
+// transcript, in place. Different system text never shares a cached
+// conversation.
+func TestCallerToolsSystemPrompt(t *testing.T) {
+	body := strings.Replace(lookupRequest, `"messages":[`, `"messages":[{"role":"system","content":"Be terse."},{"role":"developer","content":"Use tools."},`, 1)
+	body = strings.Replace(body, `"content":"look up x"}]`, `"content":"look up x"},{"role":"assistant","content":"ok"},{"role":"system","content":"Mid-way note."},{"role":"user","content":"again"}]`, 1)
+	req, err := parseRequest([]byte(body), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := req.Prompt[strings.Index(req.Prompt, transcriptMarker):]
+	if req.System != "Be terse.\n\nUse tools." || strings.Contains(transcript, "Be terse.") || strings.Contains(transcript, "Use tools.") || !strings.Contains(transcript, `{"content":"Mid-way note.","role":"system"}`) {
+		t.Fatalf("system %q transcript %s", req.System, transcript)
+	}
+	other, err := parseRequest([]byte(strings.Replace(body, "Be terse.", "Be verbose.", 1)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := cacheState(req), cacheState(other)
+	if a == nil || b == nil || a.key == b.key || len(a.history) != len(b.history) {
+		t.Fatal("system text does not split the conversation cache")
+	}
+}
+
 func TestCallerToolsAdapterAndTranscript(t *testing.T) {
 	if _, err := parseRequest([]byte(lookupRequest), false); err == nil {
 		t.Fatal("tool-less surface accepted tools")

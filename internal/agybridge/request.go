@@ -8,13 +8,15 @@ import (
 )
 
 // Request is one OpenAI Chat Completions call, reduced to what one headless
-// `agy -p` turn takes: a single prompt. agy has no system-prompt flag and no
-// history replay, so system text and prior turns travel inside the prompt as a
-// deterministic transcript (docs/design/antigravity-subscription-design.md §3).
+// `agy -p` turn takes: system text and a single prompt. The system text is the
+// bridge agent's body, which the CLI sends as the model's system instructions
+// (writeAgent). agy has no history replay, so prior turns travel inside the
+// prompt as a deterministic transcript (docs/design/antigravity-subscription-design.md §3).
 type Request struct {
 	Model        string
 	Stream       bool
 	IncludeUsage bool
+	System       string
 	Prompt       string
 	// Effort is the client's reasoning_effort; the server turns it into the
 	// model of that level (effortModel).
@@ -191,32 +193,25 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 			return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("response_format type %q is not supported", rf.Type)}
 		}
 	}
-	req.Prompt = buildPrompt(system, turns)
+	req.System = strings.TrimSpace(strings.Join(system, "\n\n"))
+	req.Prompt = buildPrompt(turns)
 	return req, nil
 }
 
-// buildPrompt renders instructions and turns as one prompt. A lone user
-// message with no instructions passes through unchanged; otherwise the framing
-// is deterministic so the same history yields the same prefix (prompt caching
-// is prefix-based).
-func buildPrompt(system []string, turns []chatMessage) string {
+// buildPrompt renders the turns as one prompt. A lone user message passes
+// through unchanged; otherwise the framing is deterministic so the same
+// history yields the same prefix (prompt caching is prefix-based).
+func buildPrompt(turns []chatMessage) string {
 	latest := rawText(turns[len(turns)-1].Content)
-	if len(system) == 0 && len(turns) == 1 {
+	if len(turns) == 1 {
 		return latest
 	}
 	var b strings.Builder
-	if len(system) > 0 {
-		b.WriteString("<instructions>\n")
-		b.WriteString(strings.TrimSpace(strings.Join(system, "\n\n")))
-		b.WriteString("\n</instructions>\n\n")
+	b.WriteString("Earlier turns of this conversation, oldest first:\n\n")
+	for _, m := range turns[:len(turns)-1] {
+		fmt.Fprintf(&b, "<turn role=%q>\n%s\n</turn>\n", m.Role, strings.TrimSpace(rawText(m.Content)))
 	}
-	if history := turns[:len(turns)-1]; len(history) > 0 {
-		b.WriteString("Earlier turns of this conversation, oldest first:\n\n")
-		for _, m := range history {
-			fmt.Fprintf(&b, "<turn role=%q>\n%s\n</turn>\n", m.Role, strings.TrimSpace(rawText(m.Content)))
-		}
-		b.WriteString("\nReply to the latest user message:\n\n")
-	}
+	b.WriteString("\nReply to the latest user message:\n\n")
 	b.WriteString(latest)
 	return b.String()
 }

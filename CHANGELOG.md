@@ -4,6 +4,12 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Antigravity sends your system prompt as the model's system instructions.** It used
+  to travel inside the user message, and with caller tools inside a JSON transcript
+  that the bridge's own instructions called data. With caller tools, system messages
+  after the first other message stay in the transcript. A line that starts with `# `
+  reaches the model with a no-break space after the `#`, because the CLI would turn
+  it into an XML section.
 - **Antigravity turns run with no agent tools.** The bridge now runs every turn as its
   own agent, which offers the model no file, shell, web or subagent tools. The CLI's
   default agent could read files in the folder above its workspace (`/tmp`, shared

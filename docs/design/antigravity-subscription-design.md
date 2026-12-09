@@ -191,7 +191,19 @@ other bridges share. `manage_task` only lists or stops background tasks, and no
 tool can start one.
 
 A missing agent file fails the turn before any model call (`unknown agent`), and
-the bridge kills a turn whose `init` names another agent. With an empty body the
-CLI adds no `<System Prompt>` block. A body would not arrive verbatim: every line
-that starts with `# ` (after trimming) becomes an XML section, even inside a code
-fence, so caller system prompts still travel in the transcript.
+the bridge kills a turn whose `init` names another agent.
+
+The agent's body is the caller's system text, which the CLI sends inside
+`<System Prompt>` tags at the top of the system instructions. With no system text
+the body is empty and the CLI adds no such block. The CLI rewrites the body in
+one way: every line that starts with `# ` (after trimming) becomes an XML
+section, even inside a code fence, and a section with no text disappears. A tab,
+a no-break space or a zero-width space after the `#` stops this, so the bridge
+puts a no-break space there. The CLI trims the body; HTML comments, `{{...}}`,
+`$VAR`, `@path` and CRLF arrive as written, and so did a 414k-character body. A
+`---` block at the start of the body stays text and adds no tools. Live, a
+system prompt with a `# Rules` heading that said to answer "pong" made
+`gemini-4-hydrogen-low` answer "pong" (2,476 input tokens). Two fresh requests
+with the same ~9k-token system prompt read nothing from cache (11,470 and 11,474
+input tokens): on this path a prompt is cached only within a resumed
+conversation.

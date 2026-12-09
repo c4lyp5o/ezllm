@@ -164,13 +164,31 @@ func TestParseRequestBuildsTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "<instructions>\nBe terse.\n</instructions>\n\nEarlier turns of this conversation, oldest first:\n\n<turn role=\"user\">\nhi\n</turn>\n<turn role=\"assistant\">\nhello\n</turn>\n\nReply to the latest user message:\n\nagain"
-	if req.Prompt != want {
-		t.Fatalf("prompt %q", req.Prompt)
+	want := "Earlier turns of this conversation, oldest first:\n\n<turn role=\"user\">\nhi\n</turn>\n<turn role=\"assistant\">\nhello\n</turn>\n\nReply to the latest user message:\n\nagain"
+	if req.Prompt != want || req.System != "Be terse." {
+		t.Fatalf("system %q prompt %q", req.System, req.Prompt)
 	}
-	lone, _ := parseRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"just this"}]}`), false)
-	if lone.Prompt != "just this" {
-		t.Fatalf("a lone message is reframed: %q", lone.Prompt)
+	lone, _ := parseRequest([]byte(`{"model":"m","messages":[{"role":"developer","content":"Be terse."},{"role":"user","content":"just this"}]}`), false)
+	if lone.Prompt != "just this" || lone.System != "Be terse." {
+		t.Fatalf("a lone message is reframed: system %q prompt %q", lone.System, lone.Prompt)
+	}
+}
+
+// The CLI turns a body line that starts with "# " into an XML section, even in
+// a code block: a no-break space after the "#" keeps it as written.
+func TestAgentBodyKeepsHeadingsAsWritten(t *testing.T) {
+	const nb = "\u00a0"
+	for in, want := range map[string]string{
+		"# Role\nYou are X.":            "#" + nb + "Role\nYou are X.",
+		"```sh\n# comment\necho\n```":   "```sh\n#" + nb + "comment\necho\n```",
+		"  # indented\n\t# tab":         "  #" + nb + "indented\n\t#" + nb + "tab",
+		"#  two spaces\r\n# crlf\r":     "#" + nb + " two spaces\r\n#" + nb + "crlf\r",
+		nb + "# after a no-break space": nb + "#" + nb + "after a no-break space",
+		"## Sub\n#tag\n#\n# \n\\# x":    "## Sub\n#tag\n#\n# \n\\# x",
+	} {
+		if got := agentBody(in); got != want {
+			t.Errorf("agentBody(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -342,8 +360,15 @@ func TestRunRefusesALoosePermissionMode(t *testing.T) {
 }
 
 // Every turn runs as the bridge's agent, which has no tools; a schema turn
-// lists only finish, which --json-schema answers through.
+// lists only finish, which --json-schema answers through. The system text is
+// the agent's body.
 func TestRunWritesTheToollessAgent(t *testing.T) {
+	bin, dir := fakeAgy(t, okStream, 0)
+	r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
+	_, _ = r.Run(context.Background(), Request{Model: "m", Prompt: "hi", System: "Be brief.\n# Rules\nNo jokes."}, nil)
+	if agent := read(t, dir+"/agent"); !strings.HasSuffix(agent, "commandExecutionPolicy: off\n---\nBe brief.\n#\u00a0Rules\nNo jokes.\n") {
+		t.Fatalf("agent file with system text:\n%s", agent)
+	}
 	for _, schema := range []bool{false, true} {
 		bin, dir := fakeAgy(t, okStream, 0)
 		req := Request{Model: "m", Prompt: "hi"}

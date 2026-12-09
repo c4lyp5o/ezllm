@@ -166,9 +166,13 @@ filesystem or shell tools. Use `EZLLM_AGY_MODEL` to test another model.
   `--json-schema`, client tools and tool messages are also refused with 400,
   never dropped. The adapter serializes tool definitions and history into text;
   it does not change the CLI's stream-json input protocol.
-- **History is flattened.** `agy` has no system-prompt flag and no history
-  replay, so system messages and earlier turns travel inside the one prompt as
-  a deterministic transcript.
+- **History is flattened.** `agy` has no history replay, so earlier turns travel
+  inside the one prompt as a deterministic transcript. System messages become the
+  model's system instructions: the bridge writes them into its agent. With caller
+  tools, only those before the first other message do; later ones stay in the
+  transcript. A line that starts with `# ` reaches the model with a no-break space
+  after the `#`, because the CLI would otherwise turn it into an XML section, even
+  inside a code block.
 - **Quota exhaustion** reaches the router as 429, so a combo moves on. The plan's
   limits are on the provider card: see [Plan limits](#plan-limits-on-the-provider-card).
 - **No capacity at Google looks like a timeout.** The CLI waits and

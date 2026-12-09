@@ -222,7 +222,7 @@ func (c *rpcConn) dispatch(msg rpcMessage) error {
 			return errors.New("copilot-bridge: malformed session event")
 		}
 		switch kind.Type {
-		case "assistant.message_delta", "assistant.message", "session.auto_mode_resolved", "session.usage_checkpoint", "session.error", "session.idle":
+		case "assistant.message_delta", "assistant.message", "assistant.usage", "session.auto_mode_resolved", "session.usage_checkpoint", "session.error", "session.idle":
 		default:
 			return nil
 		}
@@ -549,6 +549,7 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 		created.SessionID = id
 	}
 	res.SessionID = created.SessionID
+	var usage turnUsage
 	defer func() {
 		cumulative := res.Usage
 		if reused && c.usageSeen {
@@ -561,6 +562,7 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 				}
 			}
 		}
+		usage.settle(&res.Usage) // per-call tokens are this turn's own
 		if c.cacheEnabled && c.strict && cacheEligible(turn) && retErr == nil && len(res.ToolCalls) == 0 && c.idleSeen && c.usageSeen && !c.tainted {
 			hold := res
 			hold.Usage = cumulative
@@ -693,7 +695,7 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 					deliveryErr = turn.OnTools(res)
 				}
 				drainStart := time.Now()
-				c.bounded(drainTimeout, func() { drainAborted(c, created.SessionID, &res) })
+				c.bounded(drainTimeout, func() { drainAborted(c, created.SessionID, &res, &usage) })
 				if c.observe != nil {
 					c.observe("usage_drain", time.Since(drainStart))
 				}
@@ -701,8 +703,8 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 			}
 		case "session.auto_mode_resolved":
 			res.AvailableModels = ev.Data.AvailableModels
-		case "session.usage_checkpoint":
-			ev.applyUsage(&res.Usage)
+		case "session.usage_checkpoint", "assistant.usage":
+			usage.apply(ev, &res.Usage)
 		case "session.error":
 			finish()
 			return res, classifySession(ev)
@@ -735,7 +737,7 @@ func unique(names []string) []string {
 
 // drainAborted stops the turn and collects its usage. A failure here costs only
 // the ledger's numbers for this turn, never the calls already captured.
-func drainAborted(c *rpcConn, sessionID string, res *Result) {
+func drainAborted(c *rpcConn, sessionID string, res *Result, usage *turnUsage) {
 	if c.call("session.abort", map[string]any{"sessionId": sessionID}, nil) != nil {
 		return
 	}
@@ -745,8 +747,8 @@ func drainAborted(c *rpcConn, sessionID string, res *Result) {
 			return
 		}
 		switch ev.Type {
-		case "session.usage_checkpoint":
-			ev.applyUsage(&res.Usage)
+		case "session.usage_checkpoint", "assistant.usage":
+			usage.apply(ev, &res.Usage)
 		case "session.idle":
 			return
 		}

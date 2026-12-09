@@ -140,12 +140,17 @@ model.
 
 ## Accounting
 
-Usage comes from the CLI's own `session.usage_checkpoint`:
+Usage comes from the CLI's own events. CLI 1.0.114 sends the session's running token
+totals in `session.usage_checkpoint`. From CLI 1.0.115 the checkpoint holds only
+premium requests and AI credits, and tokens come once per model call in
+`assistant.usage`, which the bridge adds up (measured 2026-12-09). Either way
 `prompt_tokens` is INCLUSIVE (`input` + `cache_read` + `cache_write`), the cached
 slice rides `prompt_tokens_details.cached_tokens`, and the ledger derives the
 cold part. Verified end-to-end: bridge reported 13,971 inclusive with 9,420
 cached; the ledger row stored `tokens_in 4,551` + `tokens_cached_read 9,420`.
-A turn with no usage block stores ZEROS — "unknown", never estimated.
+A turn with no usage block stores ZEROS — "unknown", never estimated. The `-p`
+fallback never prints `assistant.usage`, so on a newer CLI a `-p` turn reports premium
+requests and AI credits but no tokens.
 `raw_usage` also carries `copilot_premium_requests` and `copilot_nano_aiu`, the turn's
 AI-credit charge in billionths of a credit.
 
@@ -202,10 +207,11 @@ environment (`env -i`, no session stores) the same call answers
 **Managed updates.** The [updater](bridge-update-runbook.md) supports Copilot and is
 off for it by default; set `bridges.copilot.enabled` to turn it on. The live gate honors warm-pool mode and closes its workers when finished.
 
-**Version-sensitive:** a release that renames `session.usage_checkpoint` records
-usage as unknown (zeros). Parser fixtures in `internal/copilotbridge/bridge_test.go`
-(`-p`) and `channel_test.go` (the channel, numbers written as `1.0`) are the
-tripwire — if they pass and a live turn reports zeros, the event names moved.
+**Version-sensitive:** a release that renames `session.usage_checkpoint` or
+`assistant.usage`, or moves their fields, records usage as unknown (zeros). Parser
+fixtures in `internal/copilotbridge/bridge_test.go` (`-p`), `channel_test.go` (the
+channel, numbers written as `1.0`) and `token_usage_audit_test.go` (the per-call shape)
+are the tripwire — if they pass and a live turn reports zeros, the events moved.
 
 ## Known gaps
 

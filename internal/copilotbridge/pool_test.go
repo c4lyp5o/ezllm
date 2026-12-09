@@ -94,7 +94,7 @@ func TestPoolCLIHelper(t *testing.T) {
 				os.Exit(9)
 			}
 			// A native session sends the user's words as written.
-			if mode == "cache-native" && prompt != map[int]string{1: "start", 2: "next"}[sends] {
+			if strings.HasPrefix(mode, "cache-native") && prompt != map[int]string{1: "start", 2: "next"}[sends] {
 				os.Exit(9)
 			}
 			if mode == "image-isolation" {
@@ -141,6 +141,15 @@ func TestPoolCLIHelper(t *testing.T) {
 							count = 0
 						}
 						ev["data"] = map[string]any{"totalNanoAiu": 1000 * count, "accountingSnapshot": map[string]any{"totalPremiumRequestCost": count, "tokenDetails": map[string]any{"input": map[string]any{"tokenCount": 10 * count}, "cache_read": map[string]any{"tokenCount": 100 * max(count-1, 0)}, "cache_write": map[string]any{"tokenCount": 90 * min(count, 1)}, "output": map[string]any{"tokenCount": 5 * count}}}}
+					}
+					if strings.HasSuffix(mode, "-calls") {
+						// CLI 1.0.123: tokens once per model call, running totals without them.
+						read, write := 100, 0
+						if sends == 1 {
+							read, write = 0, 90
+						}
+						event("assistant.usage", map[string]any{"model": "gpt-6-luna", "inputTokens": 10 + read + write, "outputTokens": 5, "cacheReadTokens": read, "cacheWriteTokens": write})
+						ev["data"] = map[string]any{"totalNanoAiu": 1000 * sends, "totalPremiumRequests": sends}
 					}
 					event("session.usage_checkpoint", ev["data"])
 				}

@@ -351,6 +351,16 @@ type cliEvent struct {
 			PremiumRequests num `json:"premiumRequests"`
 		} `json:"usage"`
 		TotalNanoAIU num `json:"totalNanoAiu"`
+		// Beside totalNanoAiu in session.usage_checkpoint. CLI 1.0.115 and
+		// newer send only these two there (measured 2026-12-09).
+		TotalPremiumRequests num `json:"totalPremiumRequests"`
+		// assistant.usage: one model call's tokens. inputTokens includes the
+		// cache reads and writes (measured: 87 = 7 cold + 50 read + 30 written).
+		InputTokens      num `json:"inputTokens"`
+		OutputTokens     num `json:"outputTokens"`
+		CacheReadTokens  num `json:"cacheReadTokens"`
+		CacheWriteTokens num `json:"cacheWriteTokens"`
+		ReasoningTokens  num `json:"reasoningTokens"`
 		// session.usage_checkpoint (one entry per model in the turn)
 		AccountingSnapshot struct {
 			TokenDetails struct {
@@ -376,8 +386,10 @@ type cliEvent struct {
 	} `json:"data"`
 }
 
-// applyUsage folds a session.usage_checkpoint into u.
-func (ev cliEvent) applyUsage(u *Usage) {
+// applyUsage folds a session.usage_checkpoint into u and reports whether it
+// carried token counts. CLI 1.0.114 puts the session's running token totals
+// here; newer CLIs put tokens in assistant.usage instead (see turnUsage).
+func (ev cliEvent) applyUsage(u *Usage) bool {
 	snap := ev.Data.AccountingSnapshot
 	u.CachedRead = int(snap.TokenDetails.CacheRead.TokenCount)
 	u.CachedWrite = int(snap.TokenDetails.CacheWrite.TokenCount)
@@ -408,10 +420,50 @@ func (ev cliEvent) applyUsage(u *Usage) {
 	}
 	if snap.TotalPremiumRequestCost > 0 {
 		u.PremiumRequests = float64(snap.TotalPremiumRequestCost)
+	} else if ev.Data.TotalPremiumRequests > 0 {
+		u.PremiumRequests = float64(ev.Data.TotalPremiumRequests)
 	}
 	if ev.Data.TotalNanoAIU > 0 {
 		u.NanoAIU = int64(ev.Data.TotalNanoAIU)
 	}
+	return u.PromptTokens > 0 || u.CompletionTokens > 0
+}
+
+// turnUsage keeps a channel turn's tokens from both places the CLI has put
+// them. CLI 1.0.114 sends the session's running totals in
+// session.usage_checkpoint. CLI 1.0.115 and newer keep only premium requests and
+// AI credits there, and report tokens once per model call in assistant.usage
+// (measured 2026-12-09); `-p` never prints those, so it has no tokens there.
+type turnUsage struct {
+	calls    Usage // this turn's assistant.usage events, summed
+	snapshot bool  // a checkpoint carried token counts, and those win
+}
+
+func (t *turnUsage) apply(ev cliEvent, u *Usage) {
+	switch ev.Type {
+	case "session.usage_checkpoint":
+		if ev.applyUsage(u) {
+			t.snapshot = true
+		}
+	case "assistant.usage":
+		d := ev.Data
+		t.calls.PromptTokens += int(d.InputTokens)
+		t.calls.CachedRead += int(d.CacheReadTokens)
+		t.calls.CachedWrite += int(d.CacheWriteTokens)
+		t.calls.CompletionTokens += int(d.OutputTokens)
+		t.calls.ReasoningTokens += int(d.ReasoningTokens) // a subset of output
+	}
+}
+
+// settle gives u the turn's per-call tokens when no checkpoint carried any. It
+// runs after a reused session's delta, because these counts are the turn's own,
+// never a running total.
+func (t *turnUsage) settle(u *Usage) {
+	if t.snapshot {
+		return
+	}
+	u.PromptTokens, u.CachedRead, u.CachedWrite = t.calls.PromptTokens, t.calls.CachedRead, t.calls.CachedWrite
+	u.CompletionTokens, u.ReasoningTokens = t.calls.CompletionTokens, t.calls.ReasoningTokens
 }
 
 // parseStream reads the JSONL event stream. The event set is version-sensitive,

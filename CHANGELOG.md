@@ -4,6 +4,12 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Copilot reports tokens on newer CLIs.** From CLI 1.0.115 the usage checkpoint holds
+  only premium requests and AI credits, so token counts and premium requests read as
+  zero. The bridge now adds up the tokens the CLI reports for each model call and reads
+  premium requests from the checkpoint's new field. AI credits were never affected. The
+  updater refused every Copilot CLI from 1.0.115 for this reason; once this version is
+  deployed, its gate can pass newer releases again.
 - **Copilot conversations reach the model as real turns.** On CLI 1.0.116 and newer,
   earlier messages, tool calls and tool results are imported as the CLI's own history,
   so the model reads them as on a direct API call, and the system prompt is yours

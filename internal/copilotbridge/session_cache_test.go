@@ -59,9 +59,10 @@ func TestCompletedCacheRequiresExactHistoryAndConfig(t *testing.T) {
 }
 
 // The same on a CLI that cannot import history (a transcript session, CLI
-// 1.0.114) and on one that can (a native session): the helper checks each send.
+// 1.0.114), on one that can (a native session), and on one that reports tokens
+// per model call (CLI 1.0.123): the helper checks each send.
 func TestSessionCacheHTTPReusesOnlyCompletedPrefixAndBillsDeltas(t *testing.T) {
-	for _, mode := range []string{"cache", "cache-native"} {
+	for _, mode := range []string{"cache", "cache-native", "cache-native-calls"} {
 		t.Run(mode, func(t *testing.T) {
 			r, path := poolRig(t, mode)
 			r.SessionCache = true
@@ -96,7 +97,7 @@ func TestSessionCacheHTTPReusesOnlyCompletedPrefixAndBillsDeltas(t *testing.T) {
 			}
 			// The probe, then on CLI 1.0.123 the earlier exchange; the
 			// continuation imports nothing.
-			if want := map[string]int{"cache": 1, "cache-native": 2}[mode]; strings.Count(joined, "importConversation") != want {
+			if want := map[string]int{"cache": 1, "cache-native": 2, "cache-native-calls": 2}[mode]; strings.Count(joined, "importConversation") != want {
 				t.Fatalf("import calls %d, want %d: %v", strings.Count(joined, "importConversation"), want, calls)
 			}
 			r.Close()

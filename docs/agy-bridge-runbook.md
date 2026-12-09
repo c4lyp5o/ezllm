@@ -185,7 +185,12 @@ filesystem or shell tools. Use `EZLLM_AGY_MODEL` to test another model.
   workspace details, notes on background tasks and artifacts, and short
   guidelines. Measured on 1.5.26 with `gemini-4-hydrogen-low`, "Say ok." took
   2,528 input tokens; the CLI's default agent took 9,901. Cached reads are
-  separate from native input, then included in the OpenAI prompt total.
+  separate from native input, then included in the OpenAI prompt total. Your
+  message also reaches the model inside the CLI's `<USER_REQUEST>` tags with the
+  current time, and a resumed turn adds a short notice from the CLI.
+- **Length and sampling settings are ignored.** The CLI sets its own output limit
+  and sampling, so `max_tokens`, `max_completion_tokens`, `temperature`, `top_p`,
+  `stop` and `seed` change nothing. A reply is never cut to fit `max_tokens`.
 
 ## Plan limits on the provider card
 

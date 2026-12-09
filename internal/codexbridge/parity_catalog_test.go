@@ -146,3 +146,26 @@ func TestParityTurnSendsWhatTheClientSent(t *testing.T) {
 		}
 	}
 }
+
+// service_tier priority (or its legacy name fast) reaches the child; the API's
+// other tiers run as the plan's default.
+func TestServiceTierPriorityReachesTheChild(t *testing.T) {
+	for body, want := range map[string]string{
+		`"service_tier":"priority",`: "priority", `"service_tier":"fast",`: "priority",
+		`"service_tier":"flex",`: "", `"service_tier":"auto",`: "", ``: "",
+	} {
+		req, err := ParseRequest([]byte(`{"model":"m",` + body + `"messages":[{"role":"user","content":"hi"}]}`))
+		if err != nil || req.ServiceTier != want {
+			t.Errorf("%s → %q (err %v), want %q", body, req.ServiceTier, err, want)
+		}
+	}
+	r, home := fakeRunner(t, "ok")
+	req := simpleRequest()
+	req.ServiceTier = "priority"
+	if _, err := r.Run(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if args, _, _, _ := readStarted(t, home); !strings.Contains(strings.Join(args, " "), `-c service_tier="priority"`) {
+		t.Fatalf("child args lack the tier: %v", args)
+	}
+}

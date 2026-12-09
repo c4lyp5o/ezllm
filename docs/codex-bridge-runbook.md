@@ -317,6 +317,7 @@ whole turn. The sum is exact; the split between the two requests is not.
 | `reasoning_effort` (or `reasoning.effort`) | the child's `model_reasoning_effort`, and the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does; without it `medium`, the API's default |
 | `verbosity`: `low` · `medium` · `high` | the child's `model_verbosity`; without it `medium`, the API's default; any other value → 400 |
 | `reasoning.summary`: `auto` · `concise` · `detailed` · `none` | Codex's reasoning summaries stream as `reasoning_content` (chat delta and message), before the answer. Without it the bridge asks for none: Chat Completions returns no reasoning text |
+| `service_tier`: `priority` (or the legacy `fast`) | the child's `service_tier`: the catalog's `Fast` tier (1.5× speed). `auto`, `default`, `flex` and `scale` run at the plan's default |
 
 On the fallback (Codex's own catalog), a request without effort or verbosity gets the
 catalog's defaults instead: `low` verbosity, and `low` effort for some models.

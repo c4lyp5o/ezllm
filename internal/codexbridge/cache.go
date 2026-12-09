@@ -55,12 +55,12 @@ func (r *Runner) templateKey(req Request) ([32]byte, bool) {
 	// Parity marks a ParityCatalog template: its child, instructions and tool
 	// declaration differ from one made with the CLI's own catalog.
 	raw, err := json.Marshal(struct {
-		Model, Instructions, Effort, Verbosity, Summary string
-		Tools                                           []ToolSpec
-		Schema                                          json.RawMessage
-		Binary                                          string
-		Parity                                          bool
-	}{req.Model, req.Instructions, req.Effort, req.Verbosity, req.Summary, req.Tools, req.OutputSchema, binaryIdentity(r.Bin), r.Catalog.Path() != ""})
+		Model, Instructions, Effort, Verbosity, ServiceTier, Summary string
+		Tools                                                        []ToolSpec
+		Schema                                                       json.RawMessage
+		Binary                                                       string
+		Parity                                                       bool
+	}{req.Model, req.Instructions, req.Effort, req.Verbosity, req.ServiceTier, req.Summary, req.Tools, req.OutputSchema, binaryIdentity(r.Bin), r.Catalog.Path() != ""})
 	if err != nil || len(raw) > 1<<20 {
 		return [32]byte{}, false
 	}

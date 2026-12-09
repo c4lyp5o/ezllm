@@ -64,6 +64,9 @@ func (r *Runner) runExec(ctx context.Context, req Request, sink func(Delta) erro
 	if req.Verbosity != "" {
 		args = append(args, "-c", "model_verbosity="+strconv.Quote(req.Verbosity))
 	}
+	if req.ServiceTier != "" {
+		args = append(args, "-c", "service_tier="+strconv.Quote(req.ServiceTier))
+	}
 	if present(req.OutputSchema) {
 		schema := filepath.Join(tmp, "output-schema.json")
 		if err := os.WriteFile(schema, req.OutputSchema, 0o600); err != nil {

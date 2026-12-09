@@ -284,6 +284,8 @@ type spawnOpts struct {
 	effort string
 	// verbosity is the client's verbosity, set as model_verbosity.
 	verbosity string
+	// serviceTier is the client's service_tier when it names one Codex offers.
+	serviceTier string
 	// catalog is the ParityCatalog path for model turns; "" for control
 	// sessions, which keep the CLI's own catalog so the CLI keeps refreshing it.
 	catalog string
@@ -314,6 +316,9 @@ func (r *Runner) spawn(ctx context.Context, opts spawnOpts, onNotify func(string
 	}
 	if opts.verbosity != "" {
 		args = append(args, "-c", "model_verbosity="+strconv.Quote(opts.verbosity))
+	}
+	if opts.serviceTier != "" {
+		args = append(args, "-c", "service_tier="+strconv.Quote(opts.serviceTier))
 	}
 	env := childEnv(home, r.CodexHome)
 	if r.Sandbox != nil {
@@ -801,7 +806,8 @@ func (r *Runner) runAppServer(ctx context.Context, req Request, sink func(Delta)
 	// once it has written a copy, so a key that disagrees with catalog can
 	// only be the older, non-parity one, which no later request asks for.
 	catalog := r.Catalog.Path()
-	opts := spawnOpts{tools: tools, experimental: r.NativeHistory, effort: req.Effort, verbosity: req.Verbosity, catalog: catalog}
+	opts := spawnOpts{tools: tools, experimental: r.NativeHistory, effort: req.Effort, verbosity: req.Verbosity,
+		serviceTier: req.ServiceTier, catalog: catalog}
 	if lease != nil {
 		opts.workRoot, opts.experimental = lease.root, true
 		st.threadID = "awaiting-fork" // ignore parent startup notifications

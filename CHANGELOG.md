@@ -22,6 +22,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   strict on, so one strict mode cannot take, such as one with an optional property, was
   refused. Without `strict: true` the schema now reaches the model as an instruction,
   as the API treats it. With `strict: true` it still constrains the answer.
+- **`service_tier: priority` reaches ChatGPT models.** It (or the legacy `fast`) selects
+  the plan's Fast tier; other tiers run at the default.
 - **Changed: ChatGPT requests get the API's defaults and nothing the bridge adds.**
   Without `verbosity` or `reasoning_effort` a request now runs at `medium`, not the
   catalog's `low`, and without `reasoning.summary` it gets no reasoning text, not

@@ -25,6 +25,9 @@ type Request struct {
 	// Verbosity is the client's verbosity (low, medium or high), set as the
 	// child's model_verbosity; empty keeps the catalog default.
 	Verbosity string
+	// ServiceTier is "priority" when the client asked for priority (or its
+	// legacy name fast), the one tier the catalog offers; empty otherwise.
+	ServiceTier string
 	// Instructions are the client's system and developer text, plus the notes
 	// that stand in for API features Codex lacks (tool_choice, JSON mode). It
 	// may be empty: instructions() decides what the child receives.
@@ -122,6 +125,7 @@ type chatRequest struct {
 	StreamOptions   *streamOptions  `json:"stream_options"`
 	ReasoningEffort string          `json:"reasoning_effort"`
 	Verbosity       string          `json:"verbosity"`
+	ServiceTier     string          `json:"service_tier"`
 	N               *int            `json:"n"`
 	Tools           json.RawMessage `json:"tools"`
 	ToolChoice      json.RawMessage `json:"tool_choice"`
@@ -227,6 +231,12 @@ func ParseRequest(body []byte) (Request, error) {
 	}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage
+	}
+	// The API's other tiers (auto, default, flex, scale) run as the plan's
+	// default: the catalog offers priority only.
+	switch strings.ToLower(strings.TrimSpace(cr.ServiceTier)) {
+	case "priority", "fast":
+		req.ServiceTier = "priority"
 	}
 
 	var system []string

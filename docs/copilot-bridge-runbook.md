@@ -63,9 +63,8 @@ request time:
   for plain chat. `/status` `channel` says which applies.
 - **Client tools are native.** The model calls the caller's tools,
   the bridge returns the batch as `tool_calls` (`finish_reason: "tool_calls"`) and
-  stops the turn, and the caller's next request replays the results as text in a
-  fresh session. Each step of a tool loop is therefore one premium request.
-  Consequences:
+  stops the turn, and the caller's next request carries the results into a fresh
+  session (see the history bullet below). Consequences:
   - Only the caller's tools are visible. The CLI's shell and file tools are not,
     so nothing runs on the ezllm host, and a caller's tool named `bash` goes to the caller.
   - `tool_choice` none is a plain turn with no tools visible. Named and
@@ -103,15 +102,28 @@ request time:
   `responseFormat` on `session.send` (Claude's `output_config.format`), with `strict`
   as sent. Like a limit, it needs protocol 4 and never falls back to `-p`. The SDK has
   no `json_object`, so that is refused, and so are `n>1` and logprobs.
-- History is FLATTENED into one prompt. The caller's system text replaces the
-  CLI's system message (on the `-p` fallback it is flattened too, behind the CLI's
-  own scaffolding).
+- **History is native on CLI 1.0.116 and newer.** Earlier turns are imported into the
+  session (`session.history.importConversation`) as real user, assistant, tool-call
+  and tool-result messages, and the last user message is sent as written. The caller's
+  system text replaces the CLI's system message, with nothing added. A request that
+  ends with tool results runs the model over the imported history, as the CLI's own
+  loop does after a tool, and goes upstream as `x-initiator: agent` (see Cost to
+  expect). A lone user message is native on any CLI. On an older CLI, and for a history the import cannot carry exactly (tool
+  history without declared tools, an unanswered call, an empty message, a trailing
+  assistant message, images before the last message), the history is flattened into
+  one transcript with a short note on how to read it. A refused import falls back the
+  same way, at no cost. `runtime.stage_timings` in `/status` counts `history_import`
+  and `history_import_refused`. On the `-p` fallback the system text is flattened too,
+  behind the CLI's own scaffolding.
 
 ## Cost to expect
 
 Measured 2026-11-05, CLI 1.0.105: **1 premium request per turn**, so one per step
-of a tool loop. On AI-credit plans the charge follows tokens and the model, and
-`copilot_nano_aiu` in `raw_usage` is that charge in billionths of a credit.
+of a tool loop. On CLI 1.0.116 and newer, a request that ends with tool results is
+agent-initiated, and the CLI counts it as no premium request (measured 2026-12-09,
+CLI 1.0.123). On AI-credit plans the charge follows tokens and the model, so every
+step still costs credits, and `copilot_nano_aiu` in `raw_usage` is that charge in
+billionths of a credit.
 
 | Turn (no cache) | Prompt tokens | AI credits |
 |---|---|---|
@@ -155,7 +167,9 @@ is free:
 ezllm bridge-check copilot --bin ~/.local/share/copilot-bridge/current/copilot --home ~/.copilot-sub --json
 ```
 
-The live check, which the updater needs before it switches, spends two premium requests:
+The live check, which the updater needs before it switches, spends three premium
+requests with the session cache on (the default) and two with it off. A CLI older than
+1.0.116 adds one, because it sends tool results as a user turn:
 
 ```sh
 ezllm bridge-check copilot --bin ~/.local/share/copilot-bridge/current/copilot --home ~/.copilot-sub --live --json
@@ -168,9 +182,11 @@ Two tiers, like the other bridges:
   a `session.create`. That last part is the point of the check: `--headless` is
   not in `copilot --help`, so a release can move it without any version number
   moving.
-- **`--live` (two premium requests):** **proves the login**, then drives a plain
-  turn and a client-tool batch plus the replay turn after it. The text is judged,
-  never printed.
+- **`--live`:** **proves the login**, then drives a plain turn (with the session
+  cache on, a plain turn and its continuation in the same session) and a client-tool
+  batch, then the request a client sends next: the calls and their results. Its
+  answer must use the results, and a CLI that refuses the imported history fails.
+  The text is judged, never printed.
 
 **The static tier cannot prove a login, and says so.** Measured 2026-11-06: an
 empty `EZLLM_COPILOT_HOME` still passes `session.create`, because the CLI only
@@ -196,11 +212,13 @@ tripwire — if they pass and a live turn reports zeros, the event names moved.
 - `--headless` is not listed in `copilot --help`; it is what the bundled SDK runs.
   A CLI update could change it, which is why every tool turn checks the protocol
   version and falls back to the refusal above.
-- A tool loop costs one premium request per step. Keeping the session open between
-  HTTP requests would make it one per loop, but measured only ~20% cheaper in AI
+- On a CLI older than 1.0.116, a tool loop costs one premium request per step.
+  Keeping the session open between HTTP requests measured only ~20% cheaper in AI
   credits and is not built (design §10 addendum).
 - Only OpenAI-family models were driven through the channel live. A model the
   login lacks is refused at session creation at no cost.
+- The CLI puts its date and time (`<current_datetime>…`) before every user message it
+  sends, which a direct API call would not carry.
 - No quota panel reading: the CLI does not expose the plan's premium-request
   balance headlessly, so the dashboard shows the bridge's last usage, not live
   remaining quota.

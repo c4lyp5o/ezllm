@@ -7,12 +7,13 @@ import (
 )
 
 // Request is one OpenAI chat call reduced to what a `copilot` turn can carry: a
-// system text, a prompt, the caller's tools, one model, one stream flag.
+// system text, the conversation, the caller's tools, one model, one stream flag.
 //
-// Neither CLI path can replay history as real turns, so prior turns are flattened
-// into a deterministic transcript (the agy rule,
-// docs/design/antigravity-subscription-design.md §3). `-p` also has no system-prompt flag,
-// so its Prompt carries the system text too.
+// The conversation comes two ways. Native holds it as real turns, for a CLI that
+// can import history (history.go). Transcript flattens prior turns into a
+// deterministic text (the agy rule, docs/design/antigravity-subscription-design.md
+// §3) for an older CLI, for a history the import cannot carry, and for `-p`,
+// which also has no system-prompt flag, so its Prompt carries the system text too.
 type Request struct {
 	Model string
 	// Effort is the client's reasoning_effort, sent as the session's
@@ -27,8 +28,11 @@ type Request struct {
 	// ResponseFormat is a json_schema response_format in the SDK's shape, for
 	// session.send; nil for text. Only the channel can honour it.
 	ResponseFormat map[string]any
-	Stream         bool
-	IncludeUsage   bool
+	// Native is the conversation as the CLI's import events; nil when only the
+	// flattened Transcript can carry it.
+	Native       *NativeTurn
+	Stream       bool
+	IncludeUsage bool
 	// Prompt is system + transcript, for the `copilot -p` fallback.
 	Prompt string
 	// System and Transcript are the two halves separately, for the channel, which
@@ -173,9 +177,10 @@ func ParseRequest(body []byte) (Request, error) {
 	var turns []string
 	imageBytes := 0
 	callName := map[string]string{} // tool_call id -> function name, for result turns
+	var history historyBuilder
 	for _, m := range in.Messages {
 		before := len(req.Attachments)
-		text, err := contentWithImages(m.Content, &req.Attachments, &imageBytes)
+		text, plain, err := contentWithImages(m.Content, &req.Attachments, &imageBytes)
 		if err != nil {
 			return Request{}, Unsupported{Code: "invalid_request", Msg: err.Error()}
 		}
@@ -186,14 +191,17 @@ func ParseRequest(body []byte) (Request, error) {
 		case "system", "developer":
 			sys = append(sys, text)
 		case "assistant":
+			history.assistant(plain, m.ToolCalls)
 			for _, tc := range m.ToolCalls {
 				callName[tc.ID] = tc.Function.Name
 				text += "\n" + renderCall(tc)
 			}
 			turns = append(turns, "Assistant: "+strings.TrimSpace(text))
 		case "user":
+			history.user(plain, req.Attachments[before:])
 			turns = append(turns, "User: "+text)
 		case "tool":
+			history.tool(m.ToolCallID, plain)
 			name := callName[m.ToolCallID]
 			if name == "" {
 				name = m.Name
@@ -211,6 +219,7 @@ func ParseRequest(body []byte) (Request, error) {
 	req.System = sysText
 	req.Transcript = strings.Join(turns, "\n\n")
 	req.Tools, req.Choice = defs, choice
+	req.Native = history.finish(len(defs) > 0)
 	var b strings.Builder
 	if sysText != "" {
 		b.WriteString("System instructions:\n")

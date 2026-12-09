@@ -4,6 +4,12 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Copilot conversations reach the model as real turns.** On CLI 1.0.116 and newer,
+  earlier messages, tool calls and tool results are imported as the CLI's own history,
+  so the model reads them as on a direct API call, and the system prompt is yours
+  alone. A request that ends with tool results continues the CLI's own tool loop. A
+  single message is native on any CLI. Older CLIs, and histories the import cannot
+  carry, still get the flattened transcript.
 - **JSON schemas work on Copilot.** `response_format` with `json_schema` now holds the
   reply to your schema, as on the API. The Copilot bridge used to refuse it.
   `json_object` is still refused: the CLI has no such format.

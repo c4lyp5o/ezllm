@@ -29,6 +29,11 @@ type fakeCLI struct {
 	events, aborted []string
 	// ask, if set, is a server request sent before the first event.
 	ask string
+	// canImport is a CLI with session.history.importConversation (1.0.116
+	// and newer). It echoes each imported event before it answers, or after
+	// it with lateEcho; importErr refuses the import itself.
+	canImport, lateEcho bool
+	importErr           string
 
 	mu      sync.Mutex
 	calls   []string
@@ -122,6 +127,40 @@ func (f *fakeCLI) serve(in *bufio.Reader, out io.Writer) {
 			if f.ask != "" {
 				send(`{"jsonrpc":"2.0","id":"srv-1","method":"` + f.ask + `","params":{}}`)
 			}
+			for _, e := range f.events {
+				event(e)
+			}
+		case "session.history.importConversation":
+			var p struct {
+				SessionID string            `json:"sessionId"`
+				Events    []json.RawMessage `json:"events"`
+			}
+			json.Unmarshal(msg.Params, &p)
+			fail := func(code int, m string) {
+				send(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"error":{"code":` + strconv.Itoa(code) + `,"message":` + strconv.Quote(m) + `}}`)
+			}
+			switch {
+			case !f.canImport:
+				fail(-32601, "Unhandled method session.history.importConversation")
+			case p.SessionID == "":
+				fail(-32603, "Session not found for sessionId: ")
+			case f.importErr != "":
+				fail(-32602, f.importErr)
+			default:
+				if !f.lateEcho {
+					for _, e := range p.Events {
+						event(string(e))
+					}
+				}
+				reply(`null`)
+				if f.lateEcho {
+					for _, e := range p.Events {
+						event(string(e))
+					}
+				}
+			}
+		case "session.sendMessages":
+			reply(`{"messageIds":[]}`)
 			for _, e := range f.events {
 				event(e)
 			}

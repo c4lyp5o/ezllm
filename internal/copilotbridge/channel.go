@@ -25,7 +25,8 @@ import (
 // By default one child serves one HTTP request. The opt-in pool reuses a child
 // only after a fresh session completes cleanup. With tools, each turn stops at the first batch of
 // calls. The caller runs them and sends the results on its next request, which is
-// a fresh session with the history replayed as text. Holding the session open
+// a fresh session with the history imported as real turns (history.go), or
+// replayed as text on a CLI that cannot import it. Holding the session open
 // between HTTP requests would keep one premium request per loop, but on AI-credit
 // billing it measured only ~20% cheaper and it brings parked children, slots and
 // failover edge cases (design §10).
@@ -54,8 +55,9 @@ const (
 	probeTimeout  = 30 * time.Second
 )
 
-// toolNote always opens the system message: it replaces the CLI's own, so it is
-// the only thing telling the model how to read the flattened history.
+// toolNote opens the system message of a flattened turn: it replaces the CLI's
+// own, so it is the only thing telling the model how to read the transcript. A
+// native turn has no transcript and gets the caller's system text alone.
 const toolNote = "Call the functions provided to you as tools when they help; they are your only tools. " +
 	"The conversation below is a transcript. A \"Called\" line and a \"Tool result for\" block record a call that already happened: use its result and do not repeat the call unless you need fresher data. " +
 	"When you need several functions, call them together."
@@ -84,6 +86,11 @@ type ChannelTurn struct {
 	// ResponseFormat constrains the reply to a JSON schema when set, as
 	// session.send's responseFormat (protocol 4 only).
 	ResponseFormat map[string]any
+	// Native is the conversation as import events (history.go); nil when only
+	// Prompt can carry it. imported says the session runs it natively: no
+	// transcript, so no note on how to read one.
+	Native   *NativeTurn
+	imported bool
 	// OnTools synchronously delivers a complete batch before accounting cleanup.
 	OnTools      func(Result) error
 	cacheHistory []json.RawMessage
@@ -119,6 +126,8 @@ type rpcConn struct {
 	cacheEnabled        bool
 	completed           *completedSession
 	protocol            int // what the last ping reported
+	// importChecked and importOK cache canImport for this child.
+	importChecked, importOK bool
 }
 
 type rpcMessage struct {
@@ -341,22 +350,33 @@ func sessionConfig(turn ChannelTurn) map[string]any {
 		})
 		names = append(names, d.Function.Name)
 	}
-	system := plainNote
-	if len(tools) > 0 {
-		system = toolNote
+	note := ""
+	switch {
+	case turn.imported:
+	case len(tools) > 0:
+		note = toolNote
+	default:
+		note = plainNote
 	}
 	// The channel has no tool_choice: a named function narrows what the model can
 	// see, and "must call" is only an instruction the model may ignore.
 	switch {
 	case turn.Choice.Name != "":
 		names = []string{turn.Choice.Name}
-		system += " You must call the function " + turn.Choice.Name + " in this reply."
+		note += " You must call the function " + turn.Choice.Name + " in this reply."
 	case turn.Choice.Required:
-		system += " You must call at least one function in this reply."
+		note += " You must call at least one function in this reply."
 	}
+	parts := make([]string, 0, 2)
 	if s := strings.TrimSpace(turn.System); s != "" {
-		system = s + "\n\n" + system
+		parts = append(parts, s)
 	}
+	if note = strings.TrimSpace(note); note != "" {
+		parts = append(parts, note)
+	}
+	// Empty when a native turn has no system text: the CLI then sends none
+	// (measured on CLI 1.0.123), as the API would.
+	system := strings.Join(parts, "\n\n")
 	cfg := map[string]any{
 		"tools": tools, "availableTools": names,
 		"systemMessage":    map[string]any{"mode": "replace", "content": system},
@@ -504,6 +524,7 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 			prompt = next
 			prior = c.completed.usage
 			reused = true
+			turn.imported = c.completed.imported // the session keeps its own form
 			created.SessionID = c.session
 			c.queue = nil
 			c.pending = nil
@@ -518,13 +539,14 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 		}
 	}
 	if !reused {
-		if err := c.call("session.create", c.createParams(turn), &created); err != nil {
-			return res, classifyCreate(err)
+		// A lone message needs no import, so it runs natively on any CLI.
+		native := turn.Native
+		turn.imported = native != nil && (len(native.History) == 0 || c.canImport())
+		id, err := c.openSession(&turn)
+		if err != nil {
+			return res, err
 		}
-		if created.SessionID == "" || (c.strict && c.retired[created.SessionID]) {
-			return res, errors.New("copilot-bridge: empty or reused session id")
-		}
-		c.session = created.SessionID
+		created.SessionID = id
 	}
 	res.SessionID = created.SessionID
 	defer func() {
@@ -558,16 +580,33 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 			return res, err
 		}
 	}
+	method := "session.send"
 	send := map[string]any{"sessionId": created.SessionID, "prompt": prompt}
-	if len(turn.Attachments) > 0 {
-		send["attachments"] = turn.Attachments
+	attachments := turn.Attachments
+	switch {
+	case reused: // prompt continues the session in its own form
+	case turn.imported && turn.Native.Final == nil:
+		// The request ended with tool results, already imported: the model runs
+		// over the history, as after the CLI's own tool call. The CLI sends that
+		// request as agent-initiated, not as a new user prompt.
+		method = "session.sendMessages"
+		send = map[string]any{"sessionId": created.SessionID, "messages": []any{}}
+		attachments = nil
+	case turn.imported:
+		// The user's message as written. The CLI puts its current date and time
+		// before it (measured on CLI 1.0.123), as it does on every prompt.
+		send["prompt"] = turn.Native.Final.Text
+		attachments = turn.Native.Final.Attachments
+	}
+	if len(attachments) > 0 {
+		send["attachments"] = attachments
 	}
 	// Per turn, so a cached session's next turn sends its own (CLI 1.0.114 sends
 	// it upstream as Claude's output_config.format).
 	if turn.ResponseFormat != nil {
 		send["responseFormat"] = turn.ResponseFormat
 	}
-	if err := c.call("session.send", send, nil); err != nil {
+	if err := c.call(method, send, nil); err != nil {
 		failure := classifyCreate(err)
 		var typed *Failure
 		if errors.As(failure, &typed) {
@@ -622,6 +661,9 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 				}
 			}
 		case "assistant.message":
+			if strings.HasPrefix(ev.Data.MessageID, importedMessagePrefix) {
+				continue // an echo of the imported history, which can arrive late
+			}
 			stamp()
 			if ev.Data.Content != "" {
 				finalText = ev.Data.Content

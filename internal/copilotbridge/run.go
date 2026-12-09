@@ -334,6 +334,7 @@ type cliEvent struct {
 		AvailableModels []string `json:"availableModels"`
 		DeltaContent    string   `json:"deltaContent"`
 		Content         string   `json:"content"`
+		MessageID       string   `json:"messageId"`
 		Model           string   `json:"model"`
 		SessionID       string   `json:"sessionId"`
 		// assistant.message: what the model asked to run.

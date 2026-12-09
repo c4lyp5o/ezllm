@@ -180,18 +180,44 @@ func LiveTools(ctx context.Context, r *Runner, model string) error {
 			return fmt.Errorf("the %s call came back with no arguments", c.Name)
 		}
 	}
-	// The caller's next request is a fresh session with the results replayed as
-	// text; if that cannot answer, a tool loop would stall after one step.
-	replay := ChannelTurn{
-		Model:  model,
-		Prompt: liveToolPrompt + "\n\nTool result for weather: {\"city\":\"Kuala Lumpur\",\"temp_c\":31}\nTool result for clock: {\"local_time\":\"09:41\"}\n\nAnswer in one short sentence using those results.",
+	// The caller's next request carries the calls and their results, as a client
+	// sends them. A CLI that imports history gets them as real turns and the
+	// model runs over them; an older one gets the transcript. Either way the
+	// answer must use the results, or a tool loop would stall after one step.
+	calls := make([]map[string]any, 0, len(first.ToolCalls))
+	results := make([]map[string]any, 0, len(first.ToolCalls))
+	for _, c := range first.ToolCalls {
+		calls = append(calls, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": c.Arguments}})
+		result := `{"local_time":"09:41"}`
+		if c.Name == "weather" {
+			result = `{"city":"Kuala Lumpur","temp_c":31}`
+		}
+		results = append(results, map[string]any{"role": "tool", "tool_call_id": c.ID, "content": result})
 	}
-	second, err := r.RunChannel(ctx, replay, nil)
+	messages := []map[string]any{{"role": "user", "content": liveToolPrompt}, {"role": "assistant", "content": first.Text, "tool_calls": calls}}
+	for _, m := range results {
+		messages = append(messages, m)
+	}
+	body, _ := json.Marshal(map[string]any{"model": model, "messages": messages, "tools": liveToolDefs()})
+	req, err := ParseRequest(body)
+	if err != nil {
+		return fmt.Errorf("the replay request: %w", err)
+	}
+	r.mu.Lock()
+	refused := r.stages["history_import_refused"].count
+	r.mu.Unlock()
+	second, err := r.RunChannel(ctx, ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Tools: req.Tools, Native: req.Native}, nil)
 	if err != nil {
 		return fmt.Errorf("the replay turn: %w", err)
 	}
-	if strings.TrimSpace(second.Text) == "" {
-		return errors.New("the replay turn produced no answer")
+	r.mu.Lock()
+	refusedNow := r.stages["history_import_refused"].count
+	r.mu.Unlock()
+	if refusedNow != refused {
+		return errors.New("the CLI refused the imported history, so tool loops would run as transcripts")
+	}
+	if !strings.Contains(second.Text, "31") && !strings.Contains(second.Text, "9:41") {
+		return fmt.Errorf("the replay answer did not use the results (%d chars back, %d calls)", len(second.Text), len(second.ToolCalls))
 	}
 	return nil
 }
@@ -213,7 +239,7 @@ func LiveSessionCache(ctx context.Context, r *Runner, model string) error {
 		if err != nil {
 			return Result{}, err
 		}
-		return r.RunChannel(ctx, ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, cacheHistory: canonicalCacheHistory(body)}, nil)
+		return r.RunChannel(ctx, ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Native: req.Native, cacheHistory: canonicalCacheHistory(body)}, nil)
 	}
 	r.mu.Lock()
 	before := r.stages["session_cache_hit"].count

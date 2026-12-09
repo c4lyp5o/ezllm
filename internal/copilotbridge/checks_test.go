@@ -99,8 +99,6 @@ func liveStub(t *testing.T, toolNames []string) string {
 	b.WriteString(`n=$(cat ` + count + ` 2>/dev/null || echo 0); echo $((n+1)) > ` + count + "\n")
 	emit := func(s string) { fmt.Fprintf(&b, "printf 'Content-Length: %d\\r\\n\\r\\n%%s' '%s'\n", len(s), s) }
 	emit(fmt.Sprintf(`{"id":1,"result":{"protocolVersion":%d}}`, channelProtocolVersion))
-	emit(`{"id":2,"result":{"sessionId":"s1"}}`)
-	emit(`{"id":3,"result":{"messageId":"m1"}}`)
 
 	var calls []string
 	for i, n := range toolNames {
@@ -109,8 +107,15 @@ func liveStub(t *testing.T, toolNames []string) string {
 	batched := `{"type":"assistant.message","data":{"content":"","toolRequests":[` + strings.Join(calls, ",") + `]}}`
 	answered := `{"type":"assistant.message","data":{"content":"It is 31 degrees in Kuala Lumpur.","model":"gpt-6.1-sol"}}`
 	b.WriteString(`if [ "$n" = "0" ]; then` + "\n")
+	emit(`{"id":2,"result":{"sessionId":"s1"}}`)
+	emit(`{"id":3,"result":{"messageId":"m1"}}`)
 	emit(`{"method":"session.event","params":{"sessionId":"s1","event":` + batched + `}}`)
 	b.WriteString(`else` + "\n")
+	// The replay carries a tool history, so the bridge first asks whether the
+	// CLI can import it: this one is CLI 1.0.114, which cannot.
+	emit(`{"id":2,"error":{"code":-32601,"message":"Unhandled method session.history.importConversation"}}`)
+	emit(`{"id":3,"result":{"sessionId":"s1"}}`)
+	emit(`{"id":4,"result":{"messageId":"m1"}}`)
 	emit(`{"method":"session.event","params":{"sessionId":"s1","event":` + answered + `}}`)
 	b.WriteString("fi\n")
 	emit(`{"method":"session.event","params":{"sessionId":"s1","event":{"type":"session.usage_checkpoint","data":{"totalNanoAiu":960000.0,"totalPremiumRequests":1,"accountingSnapshot":{"totalPremiumRequestCost":1.0,"tokenDetails":{"input":{"tokenCount":71},"cache_read":{"tokenCount":0},"cache_write":{"tokenCount":0},"output":{"tokenCount":5}}}}}}}`)

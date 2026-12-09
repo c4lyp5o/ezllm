@@ -4,6 +4,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Claude Sonnet 5.5 on Copilot runs at the API's default effort.** Without
+  `reasoning_effort` the CLI ran every model at `medium`. Sonnet 5.5 now runs at `high`,
+  as a direct API call does. Claude Opus 5.5 and Claude Haiku 5.5 stay at `medium`,
+  their API default.
 - **Copilot requests no longer ask for thinking summaries.** The CLI asked for
   summarized thinking on every request, though the bridge never returns thinking text.
   Requests now get the API's default: no summary.

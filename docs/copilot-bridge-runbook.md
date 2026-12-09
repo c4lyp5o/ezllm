@@ -87,6 +87,9 @@ request time:
   `inference.reasoningEffort`, and `--reasoning-effort` on the `-p` fallback. The model
   decides which levels it takes; an unknown word is a 400. Measured on CLI 1.0.121 with
   `claude-haiku-5.5`: `low` answered with 0 reasoning tokens, `xhigh` with 190.
+  Without one, the Claude models get their API default (`apiDefaultEffort`): `medium`
+  on Claude Opus 5.5 and Claude Haiku 5.5, `high` on Claude Sonnet 5.5. The CLI would
+  send `medium` to every model. Other models get the CLI's default.
   `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
 - No thinking summaries. The CLI asks for summarized thinking by default (Claude's
   `display: "summarized"`), which the bridge never returns. The session's

@@ -75,6 +75,17 @@ type chatRequest struct {
 // --reasoning-effort); which ones a model supports is the model's to decide.
 var effortLevels = map[string]bool{"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 
+// apiDefaultEffort is the effort each Copilot Claude model runs at on the
+// Messages API when a request sets none (platform docs, "Effort"). The CLI sends
+// medium for every model instead (measured on CLI 1.0.114), a level below the
+// API's high on Claude Sonnet 5.5, so the bridge sends these itself. A model's
+// default behaves as no effort at all, so a model not listed is left to the CLI.
+var apiDefaultEffort = map[string]string{
+	"claude-haiku-5.5":  "medium",
+	"claude-opus-5.5":   "medium",
+	"claude-sonnet-5.5": "high",
+}
+
 type streamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
@@ -136,6 +147,9 @@ func ParseRequest(body []byte) (Request, error) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if effort != "" && !effortLevels[effort] {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "reasoning_effort " + effort + " must be none, minimal, low, medium, high, xhigh or max"}
+	}
+	if effort == "" {
+		effort = apiDefaultEffort[strings.TrimSpace(in.Model)]
 	}
 
 	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls, MaxOutputTokens: limit}

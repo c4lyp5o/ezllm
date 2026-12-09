@@ -26,3 +26,18 @@ func TestEffortAndParallelToolsReachTheSession(t *testing.T) {
 		t.Fatal("no effort asked, yet the session got one")
 	}
 }
+
+// Without reasoning_effort a Claude model runs at its API default, not the CLI's
+// medium for everything; other models are left to the CLI.
+func TestClaudeModelsGetTheirAPIDefaultEffort(t *testing.T) {
+	for model, want := range map[string]string{"claude-sonnet-5.5": "high", "claude-haiku-5.5": "medium", "claude-opus-5.5": "medium", "gpt-6.2-sol": "", "auto": ""} {
+		req, err := ParseRequest([]byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`))
+		if err != nil || req.Effort != want {
+			t.Errorf("%s: effort %q, want %q (%v)", model, req.Effort, want, err)
+		}
+	}
+	req, err := ParseRequest([]byte(`{"model":"claude-sonnet-5.5","reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil || req.Effort != "low" {
+		t.Errorf("the client's effort must win: %q (%v)", req.Effort, err)
+	}
+}

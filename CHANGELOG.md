@@ -46,6 +46,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   turned adaptive thinking on for every model: Claude Haiku 4.5 answered "ok" with 36
   thinking tokens. The bridge now sends the API's default: adaptive on Claude 5
   models, off on earlier ones.
+- **The `[1m]` Claude models and the names `haiku`, `sonnet` and `opus` work.** They
+  failed with "There's an issue with the selected model": the suffix and the bare
+  names reached the API, which has no such model ids. Claude 5 models have a 1M
+  context window by default.
 - **`reasoning_effort` reaches Claude models from chat clients.** Translation maps it to
   `output_config.effort` on models that take one, instead of dropping it.
 - **Copilot subscription honours `reasoning_effort` and `parallel_tool_calls`.** They

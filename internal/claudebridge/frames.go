@@ -193,9 +193,11 @@ func BuildExtraBody(req Request) (string, error) {
 	}
 	trimCacheMarkers(msgs, tools)
 	body := map[string]any{
-		"model":    req.Model,
 		"messages": msgs,
 		"stream":   req.Stream,
+	}
+	if model := upstreamModel(req.Model); model != "" {
+		body["model"] = model
 	}
 	if req.MaxTokens > 0 {
 		body["max_tokens"] = req.MaxTokens
@@ -345,6 +347,23 @@ func ConversationSessionID(system string, req Request) string {
 
 func present(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"
+}
+
+// upstreamModel is the model id the upstream request carries: the client's,
+// without the CLI's "[1m]" suffix that no API model id has (the Claude 5
+// models have a 1M context window by default), or "" for a bare alias
+// (haiku, sonnet, opus), which only the CLI resolves. Measured on CLI
+// 2.1.332: claude-haiku-5-5[1m] and haiku in the body both failed with
+// "There's an issue with the selected model".
+func upstreamModel(id string) string {
+	m := strings.TrimSpace(id)
+	if strings.HasSuffix(strings.ToLower(m), "[1m]") {
+		m = m[:len(m)-len("[1m]")]
+	}
+	if directAliases[strings.ToLower(m)] {
+		return ""
+	}
+	return m
 }
 
 // defaultThinking is how the Messages API thinks when a request sends no

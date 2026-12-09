@@ -401,3 +401,31 @@ func TestExtraBodySendsTheAPIDefaultsForWhatTheClientLeftOut(t *testing.T) {
 		t.Errorf("client settings changed: thinking=%s context_management=%s", got["thinking"], got["context_management"])
 	}
 }
+
+// The upstream model is an API model id: the CLI's [1m] suffix is not part of
+// one, and a bare alias is left out so the CLI's resolved model stands.
+func TestExtraBodyModelIsAnAPIModelID(t *testing.T) {
+	for model, want := range map[string]string{
+		"claude-haiku-5-5[1m]": "claude-haiku-5-5",
+		"claude-opus-5-5[1M]":  "claude-opus-5-5",
+		"claude-opus-4-8":      "claude-opus-4-8",
+		"haiku":                "",
+		"opus[1m]":             "",
+	} {
+		req, err := ParseRequest([]byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+			t.Fatal(err)
+		}
+		sent, has := got["model"]
+		if want == "" && has {
+			t.Errorf("%s: model %v sent upstream; a bare alias is the CLI's to resolve", model, sent)
+		}
+		if want != "" && sent != want {
+			t.Errorf("%s: model = %v, want %s", model, sent, want)
+		}
+	}
+}

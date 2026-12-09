@@ -4,6 +4,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **The Copilot update gate needs token counts.** With the session cache off,
+  `bridge-check copilot --live` passed a turn that reported only AI credits, so a CLI
+  whose usage reads as zero tokens could reach production. Both live checks now
+  require input and output tokens.
 - **Copilot reports tokens on newer CLIs.** From CLI 1.0.115 the usage checkpoint holds
   only premium requests and AI credits, so token counts and premium requests read as
   zero. The bridge now adds up the tokens the CLI reports for each model call and reads

@@ -156,24 +156,41 @@ func TestLiveToolsRefusesAnEmptyBatch(t *testing.T) {
 	}
 }
 
-func TestLivePlainAcceptsAPongAndUsage(t *testing.T) {
-	dir := t.TempDir()
-	var b strings.Builder
-	b.WriteString(`if [ "$1" = "--version" ]; then echo "` + versionStub + `"; exit 0; fi` + "\n")
-	emit := func(s string) { fmt.Fprintf(&b, "printf 'Content-Length: %d\\r\\n\\r\\n%%s' '%s'\n", len(s), s) }
-	emit(fmt.Sprintf(`{"id":1,"result":{"protocolVersion":%d}}`, channelProtocolVersion))
-	emit(`{"id":2,"result":{"sessionId":"s1"}}`)
-	emit(`{"id":3,"result":{"messageId":"m1"}}`)
-	emit(`{"method":"session.event","params":{"sessionId":"s1","event":{"type":"assistant.message","data":{"content":"pong"}}}}`)
-	emit(`{"method":"session.event","params":{"sessionId":"s1","event":{"type":"session.usage_checkpoint","data":{"totalNanoAiu":960000.0,"totalPremiumRequests":1,"accountingSnapshot":{"totalPremiumRequestCost":1.0,"tokenDetails":{"input":{"tokenCount":9},"cache_read":{"tokenCount":0},"cache_write":{"tokenCount":0},"output":{"tokenCount":1}}}}}}}`)
-	emit(`{"method":"session.event","params":{"sessionId":"s1","event":{"type":"session.idle","data":{}}}}`)
-	b.WriteString("cat >/dev/null\n")
-	bin := stubCLI(t, b.String())
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := LivePlain(context.Background(), liveRunner(t, bin), "auto"); err != nil {
-		t.Fatalf("LivePlain: %v", err)
+// The plain check passes a pong only with token counts. AI credits alone are
+// what CLI 1.0.115 to 1.0.121 reported before the bridge read assistant.usage.
+func TestLivePlainNeedsTokenCounts(t *testing.T) {
+	slim := `{"type":"session.usage_checkpoint","data":{"totalNanoAiu":770000,"totalPremiumRequests":1}}`
+	for _, tc := range []struct {
+		name   string
+		usage  []string // session events after the answer
+		wantOK bool
+	}{
+		{"CLI 1.0.114 checkpoint", []string{`{"type":"session.usage_checkpoint","data":{"totalNanoAiu":960000.0,"totalPremiumRequests":1,"accountingSnapshot":{"totalPremiumRequestCost":1.0,"tokenDetails":{"input":{"tokenCount":9},"cache_read":{"tokenCount":0},"cache_write":{"tokenCount":0},"output":{"tokenCount":1}}}}}`}, true},
+		{"per-call tokens", []string{`{"type":"assistant.usage","data":{"model":"claude-haiku-5.5","inputTokens":57,"outputTokens":4,"cacheReadTokens":0,"cacheWriteTokens":0}}`, slim}, true},
+		{"AI credits alone", []string{slim}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString(`if [ "$1" = "--version" ]; then echo "` + versionStub + `"; exit 0; fi` + "\n")
+			emit := func(s string) { fmt.Fprintf(&b, "printf 'Content-Length: %d\\r\\n\\r\\n%%s' '%s'\n", len(s), s) }
+			event := func(e string) { emit(`{"method":"session.event","params":{"sessionId":"s1","event":` + e + `}}`) }
+			emit(fmt.Sprintf(`{"id":1,"result":{"protocolVersion":%d}}`, channelProtocolVersion))
+			emit(`{"id":2,"result":{"sessionId":"s1"}}`)
+			emit(`{"id":3,"result":{"messageId":"m1"}}`)
+			event(`{"type":"assistant.message","data":{"content":"pong"}}`)
+			for _, e := range tc.usage {
+				event(e)
+			}
+			event(`{"type":"session.idle","data":{}}`)
+			b.WriteString("cat >/dev/null\n")
+			err := LivePlain(context.Background(), liveRunner(t, stubCLI(t, b.String())), "auto")
+			if tc.wantOK && err != nil {
+				t.Fatalf("LivePlain: %v", err)
+			}
+			if !tc.wantOK && (err == nil || !strings.Contains(err.Error(), "no token counts")) {
+				t.Fatalf("err = %v, want a token-count refusal", err)
+			}
+		})
 	}
 }
 

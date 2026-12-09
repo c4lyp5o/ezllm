@@ -128,6 +128,9 @@ func liveToolDefs() []toolDef {
 	return []toolDef{weather, clock}
 }
 
+// hasTokens is the usage proof: a real turn reads input and writes output.
+func hasTokens(u Usage) bool { return u.PromptTokens > 0 && u.CompletionTokens > 0 }
+
 // LivePlain drives one plain turn and judges that an answer came back with usage
 // attached. The text is judged, never printed: a check must not paste a model's
 // words into a build log.
@@ -142,8 +145,9 @@ func LivePlain(ctx context.Context, r *Runner, model string) error {
 	if !strings.Contains(strings.ToLower(res.Text), "pong") {
 		return fmt.Errorf("the answer did not follow the prompt (%d chars back)", len(res.Text))
 	}
-	if res.Usage.CompletionTokens <= 0 && res.Usage.NanoAIU == 0 {
-		return errors.New("the turn reported no usage at all")
+	// AI credits alone do not do: a client reads the tokens as `usage`.
+	if !hasTokens(res.Usage) {
+		return errors.New("the turn reported no token counts")
 	}
 	return nil
 }
@@ -248,7 +252,7 @@ func LiveSessionCache(ctx context.Context, r *Runner, model string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(strings.ToLower(first.Text), "pong") || first.Usage.CompletionTokens <= 0 {
+	if !strings.Contains(strings.ToLower(first.Text), "pong") || !hasTokens(first.Usage) {
 		return errors.New("initial cache turn failed its answer/usage proof")
 	}
 	messages = append(messages, map[string]any{"role": "assistant", "content": first.Text}, map[string]any{"role": "user", "content": livePlainPrompt})
@@ -259,7 +263,7 @@ func LiveSessionCache(ctx context.Context, r *Runner, model string) error {
 	r.mu.Lock()
 	after := r.stages["session_cache_hit"].count
 	r.mu.Unlock()
-	if first.SessionID == "" || next.SessionID != first.SessionID || after != before+1 || !strings.Contains(strings.ToLower(next.Text), "pong") || next.Usage.CompletionTokens <= 0 {
+	if first.SessionID == "" || next.SessionID != first.SessionID || after != before+1 || !strings.Contains(strings.ToLower(next.Text), "pong") || !hasTokens(next.Usage) {
 		return errors.New("completed-session continuation failed its identity/answer/usage proof")
 	}
 	return nil

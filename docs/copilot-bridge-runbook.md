@@ -191,7 +191,8 @@ Two tiers, like the other bridges:
   cache on, a plain turn and its continuation in the same session) and a client-tool
   batch, then the request a client sends next: the calls and their results. Its
   answer must use the results, and a CLI that refuses the imported history fails.
-  The text is judged, never printed.
+  Each plain turn must report input and output tokens; AI credits alone fail. The
+  text is judged, never printed.
 
 **The static tier cannot prove a login, and says so.** Measured 2026-11-06: an
 empty `EZLLM_COPILOT_HOME` still passes `session.create`, because the CLI only

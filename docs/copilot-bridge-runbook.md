@@ -92,20 +92,23 @@ request time:
   `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
 - `verbosity` (`low`, `medium` or `high`) is the session's `inference.verbosity`; any
   other value is a 400. Without one, the session asks for `medium`, the API's default:
-  the CLI would send GPT models `low`. Claude models take no verbosity, so nothing
-  changes for them. Measured on CLI 1.0.113 to 1.0.123 against a local mock. Protocol 3
-  has no place for it and the `-p` fallback no flag, so there the CLI's default applies.
+  the CLI would send GPT and MAI models `low`. Claude and Gemini models take no
+  verbosity, so nothing changes for them. In a local mock the setting reached the
+  request on every CLI from 1.0.113 to 1.0.123. Live on 1.0.123, `low` to `high` took
+  `gpt-6.1-terra` from 93 to 237 output tokens and `mai-code-2` from 174 to 295, and
+  left `gemini-4-hydrogen` unchanged. Protocol 3 has no place for it and the `-p`
+  fallback no flag, so there the CLI's default applies.
 - No thinking summaries. The CLI asks for summarized thinking by default (Claude's
   `display: "summarized"`), which the bridge never returns. The session's
   `inference.reasoningSummary` is `none`, the API's default (protocol 4).
 - `max_completion_tokens` (or `max_tokens`) caps the reply on Claude models. It is the
   session's `inference.capabilities.limits.max_output_tokens`, which the CLI sends
-  upstream as `max_tokens` (otherwise the model's 128000). **On GPT models it changes
-  nothing:** the CLI sends them no output limit, so a reply is never cut to fit
-  (measured on CLI 1.0.121 against a local mock, over both the Responses and the Chat
-  Completions API). Other models were not measured. A limited request never falls back
-  to `-p`, which cannot cap a reply, and a protocol 3 channel answers 400
-  `chat_parameter_unsupported` so the router takes it elsewhere.
+  upstream as `max_tokens` (otherwise the model's 128000). **On GPT, MAI and Gemini
+  models it changes nothing:** the CLI sends them no output limit, so a reply is never
+  cut to fit. Asked for the numbers 1 to 60 with a limit of 20, `gpt-6.1-terra`,
+  `mai-code-2` and `gemini-4-hydrogen` each wrote all 60 (live, CLI 1.0.123). A limited
+  request never falls back to `-p`, which cannot cap a reply, and a protocol 3 channel
+  answers 400 `chat_parameter_unsupported` so the router takes it elsewhere.
 - `response_format` `json_schema` holds the reply to the schema. It is the turn's
   `responseFormat` on `session.send` (Claude's `output_config.format`), with `strict`
   as sent. Like a limit, it needs protocol 4 and never falls back to `-p`. The SDK has
@@ -234,10 +237,10 @@ are the tripwire — if they pass and a live turn reports zeros, the events move
 - On a CLI older than 1.0.116, a tool loop costs one premium request per step.
   Keeping the session open between HTTP requests measured only ~20% cheaper in AI
   credits and is not built (design §10 addendum).
-- On GPT models, the channel's settings (thinking summaries, output limits, JSON
-  schemas, imported history, verbosity) were measured against a local mock, not live.
-  Gemini and `mai-code-2` models were not tried. A model the login lacks is refused at
-  session creation at no cost.
+- The channel's settings were checked live on four models: `claude-haiku-5.5`,
+  `gpt-6.1-terra`, `mai-code-2` and `gemini-4-hydrogen` (`bridge-check copilot --live`
+  passes on CLI 1.0.123 with each). Other models are taken to behave like the one of
+  their family. A model the login lacks is refused at session creation at no cost.
 - The CLI puts its date and time (`<current_datetime>…`) before every user message it
   sends, which a direct API call would not carry.
 - No quota panel reading: the CLI does not expose the plan's premium-request

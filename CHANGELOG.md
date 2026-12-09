@@ -4,10 +4,11 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
-- **GPT models on Copilot answer at the API's verbosity.** The CLI asked them for `low`
-  verbosity, so replies came out shorter than on the API. Requests now get `medium`, the
-  API's default, or the `verbosity` you send (`low`, `medium` or `high`; any other value
-  is a 400). Claude models take no verbosity, so nothing changes for them.
+- **GPT and MAI models on Copilot answer at the API's verbosity.** The CLI asked them for
+  `low` verbosity, so replies came out shorter than on the API. Requests now get `medium`,
+  the API's default, or the `verbosity` you send (`low`, `medium` or `high`; any other
+  value is a 400). Claude and Gemini models take no verbosity, so nothing changes for
+  them.
 - **Antigravity sends your system prompt as the model's system instructions.** It used
   to travel inside the user message, and with caller tools inside a JSON transcript
   that the bridge's own instructions called data. With caller tools, system messages
@@ -52,7 +53,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Output limits work on Copilot's Claude models.** `max_completion_tokens` (or
   `max_tokens`) now caps the reply, as on the API. The Copilot bridge used to refuse
   both, so the router sent every limited request elsewhere; a CLI older than 1.0.113
-  still refuses them. On GPT models the limit changes nothing: the CLI sends them none.
+  still refuses them. On GPT, MAI and Gemini models the limit changes nothing: the CLI
+  sends them none.
 - **ChatGPT turns carry only what you send.** Codex added about 5,000 tokens to every
   turn: a skills catalog, multi-agent instructions and tools, a description of its own
   folder and sandbox, and a code-mode tool that hid your tools inside JavaScript. The

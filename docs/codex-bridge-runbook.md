@@ -359,6 +359,7 @@ How the bridge gets there:
    rewrites the copy whenever Codex refreshes its catalog, so new models appear.
 3. **Instructions as sent.** The client's system and developer messages are the
    instructions, unchanged. Without one the model gets none.
+4. **Clean cache templates.** See [Prompt-cache affinity](#prompt-cache-affinity).
 
 `parity_catalog: false` on the start line or in `/status` means the copy could not be
 written at boot: no catalog cache yet, or one this version cannot read. Turns then run
@@ -377,6 +378,7 @@ What still differs from the API:
 | `n` other than 1 | 400 |
 | `temperature`, `top_p`, `stop`, `logprobs` | ignored |
 | `prompt_cache_key` | ignored: the cache template's key applies |
+| a request without a system message, on the cache path | an empty developer message, about 4 tokens |
 
 ## Plan windows on the provider card
 
@@ -475,10 +477,18 @@ the reason in `/status.cache_selection` (mode `default`). `on` requires support 
 The cache requires app-server. The decision
 happens before inference, never as a second model call to repair a failed turn.
 
-Each independent request launches a new CLI, resumes a matching empty template,
+Each independent request launches a new CLI, resumes a matching template,
 and forks a separate ephemeral prediction thread with the caller's complete
 history. Templates retain model, instructions, tools and scratch paths, never
-caller dialogue or child answers. Caller tools still execute in the
+caller dialogue or child answers. A template holds its instructions as its one
+history item, a developer message, so a fork's model input is the instructions once,
+then the caller's history. Forks share their template's prompt-cache key: measured
+on 0.174.0 with `gpt-6-luna`, the third request with the same 2,650-token system
+prompt read 2,432 tokens from the cache, where fresh threads, each with its own key,
+read none. (Templates used to hold an empty user message instead, which reached every
+fork's model input with a `<turn_aborted>` "the user interrupted the previous turn"
+notice after it.) A request without a system message gets an empty developer message,
+about 4 tokens, as a template needs one item. Caller tools still execute in the
 calling harness. A pending native tool turn keeps its existing process until
 its caller supplies results; completed turns return only their empty template.
 

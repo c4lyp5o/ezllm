@@ -246,7 +246,16 @@ func (r *Runner) templateDeleted(ok bool) {
 	}
 }
 
+// forkTemplate forks the lease's parent, creating it first if it is new. The
+// parent holds the instructions as its one history item, a developer message,
+// and no baseInstructions: persisting a thread needs an item, and the empty
+// user message used before reached every fork's model input followed by a
+// "<turn_aborted> The user interrupted the previous turn" notice (measured on
+// 0.174.0), as a user message with no reply reads as an interrupted turn. A
+// developer message is no turn, and the instructions reach the model once.
 func (r *Runner) forkTemplate(ctx context.Context, c *child, l *templateLease, params map[string]any) (json.RawMessage, error) {
+	seed, _ := params["baseInstructions"].(string)
+	params["baseInstructions"] = ""
 	if l.id == "" {
 		params["ephemeral"] = false
 		raw, err := c.conn.call(ctx, "thread/start", params)
@@ -262,7 +271,7 @@ func (r *Runner) forkTemplate(ctx context.Context, c *child, l *templateLease, p
 			return nil, fmt.Errorf("missing template thread id")
 		}
 		l.id = root.Thread.ID
-		_, err = c.conn.call(ctx, "thread/inject_items", map[string]any{"threadId": l.id, "items": []any{map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": ""}}}}})
+		_, err = c.conn.call(ctx, "thread/inject_items", map[string]any{"threadId": l.id, "items": []any{map[string]any{"type": "message", "role": "developer", "content": []any{map[string]any{"type": "input_text", "text": seed}}}}})
 		if err != nil {
 			return nil, err
 		}

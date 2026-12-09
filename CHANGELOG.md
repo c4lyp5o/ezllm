@@ -13,6 +13,11 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   and the model can call several in one reply. `parity_catalog` on the bridge's start
   line and `/status` shows it is on; `bridge-check codex --live` refuses a CLI that adds
   context back.
+- **Cached ChatGPT requests no longer tell the model it was interrupted.** Every request
+  on the prompt-cache path carried an empty user message and a "`<turn_aborted>` the user
+  interrupted the previous turn" notice before your conversation. Cache templates now
+  hold your system prompt instead, so the model sees it once and nothing else, and
+  requests still share the template's cache.
 - **Changed: ChatGPT requests get the API's defaults and nothing the bridge adds.**
   Without `verbosity` or `reasoning_effort` a request now runs at `medium`, not the
   catalog's `low`, and without `reasoning.summary` it gets no reasoning text, not

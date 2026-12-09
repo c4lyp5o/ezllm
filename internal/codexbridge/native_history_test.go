@@ -128,9 +128,12 @@ func TestNativeHistoryIsInjectedIntoRequestThreadAfterFork(t *testing.T) {
 					continue
 				}
 				if len(rpc.Params.Items) == 1 {
+					// the template's one item is its instructions, never history
 					raw, _ := json.Marshal(rpc.Params.Items)
-					if string(raw) != `[{"content":[{"text":"","type":"input_text"}],"role":"user","type":"message"}]` {
-						t.Fatal("caller content entered template seed")
+					want, _ := json.Marshal([]any{map[string]any{"type": "message", "role": "developer",
+						"content": []any{map[string]any{"type": "input_text", "text": req.instructions(false)}}}})
+					if string(raw) != string(want) {
+						t.Fatalf("template seed = %s, want the instructions alone", raw)
 					}
 					seed++
 					continue

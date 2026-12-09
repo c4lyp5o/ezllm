@@ -19,8 +19,34 @@ func simpleRequest() Request {
 		Input: []UserInput{{Type: "text", Text: "Reply with exactly: pong"}}}
 }
 
+// templateSeed is the text of the fork-cache template's developer seed, "" if
+// none was injected.
+func templateSeed(t *testing.T, home string) string {
+	t.Helper()
+	raw, _ := os.ReadFile(filepath.Join(home, "cache_rpc.jsonl"))
+	for _, line := range strings.Split(string(raw), "\n") {
+		var rpc struct {
+			Method string `json:"method"`
+			Params struct {
+				Items []struct {
+					Role    string `json:"role"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"items"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &rpc) == nil && rpc.Method == "thread/inject_items" && len(rpc.Params.Items) == 1 &&
+			rpc.Params.Items[0].Role == "developer" && len(rpc.Params.Items[0].Content) == 1 {
+			return rpc.Params.Items[0].Content[0].Text
+		}
+	}
+	return ""
+}
+
 // Verify the caller guidance reaches the native thread on both cache paths;
-// plain chat must retain the caller's original instructions.
+// plain chat must retain the caller's original instructions. A fork-cache
+// thread carries them as its template's developer seed and nowhere else.
 func TestCallerTaskPersistenceReachesNativeThread(t *testing.T) {
 	for _, cache := range []bool{false, true} {
 		for _, tools := range []bool{false, true} {
@@ -47,6 +73,12 @@ func TestCallerTaskPersistenceReachesNativeThread(t *testing.T) {
 				}
 				if err := json.Unmarshal(b, &native); err != nil {
 					t.Fatal(err)
+				}
+				if cache {
+					if native.Instructions != "" {
+						t.Fatalf("template baseInstructions = %q, want none: the seed carries them", native.Instructions)
+					}
+					native.Instructions = templateSeed(t, home)
 				}
 				if !tools {
 					if native.Instructions != "You are Hermes." {

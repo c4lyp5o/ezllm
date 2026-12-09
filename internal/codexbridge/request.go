@@ -1,6 +1,7 @@
 package codexbridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -21,11 +22,21 @@ type Request struct {
 	Stream         bool
 	IncludeUsage   bool
 	Effort         string
-	Instructions   string
-	Input          []UserInput
+	// Verbosity is the client's verbosity (low, medium or high), set as the
+	// child's model_verbosity; empty keeps the catalog default.
+	Verbosity string
+	// ServiceTier is "priority" when the client asked for priority (or its
+	// legacy name fast), the one tier the catalog offers; empty otherwise.
+	ServiceTier string
+	// Instructions are the client's system and developer text, plus the notes
+	// that stand in for API features Codex lacks (tool_choice, JSON mode). It
+	// may be empty: instructions() decides what the child receives.
+	Instructions string
+	Input        []UserInput
 
 	// Tools are the client's function tools (stage 2): declared to Codex as
-	// dynamicTools, called by the model from code-mode, answered by the client.
+	// one dynamicTools namespace, called by the model directly, answered by
+	// the client.
 	Tools []ToolSpec
 	// ToolResults are the trailing tool messages, by tool_call_id: present
 	// when this request continues a turn that stopped on tool calls.
@@ -34,8 +45,10 @@ type Request struct {
 	// OutputSchema constrains the final message (response_format json_schema →
 	// turn/start outputSchema, stage 3).
 	OutputSchema json.RawMessage
-	// Summary is the reasoning-summary mode: auto (default), concise,
-	// detailed or none. Summaries reach the client as reasoning_content.
+	// Summary is the reasoning-summary mode the client asked for: auto,
+	// concise, detailed or none; empty asks for none, as the API returns no
+	// reasoning text unless asked. Summaries reach the client as
+	// reasoning_content.
 	Summary string
 }
 
@@ -69,11 +82,17 @@ type Unsupported struct {
 func (u Unsupported) Error() string { return "codex-bridge: " + u.Msg }
 
 // DefaultInstructions replace Codex's agentic coding prompt when the client
-// sends no system message: measured, Codex's own instructions cost ~5k tokens
-// and steer toward tools that are switched off here (§2.4).
+// sends no system message and the child runs with the CLI's own catalog:
+// measured, Codex's own instructions cost ~5k tokens and steer toward tools
+// that are switched off here (§2.4). A ParityCatalog child is given the
+// client's instructions as they are, empty included: measured on 0.174.0, an
+// empty baseInstructions sends no instructions at all, as an API call
+// without a system message.
 const DefaultInstructions = "You are a helpful assistant."
 
-// ClientToolsNote is appended when the caller supplies tools. The Codex child
+// ClientToolsNote is appended when the caller supplies tools and the child runs
+// with the CLI's own catalog. A ParityCatalog child carries no environment
+// block, so it never sees the scratch directory this note warns about. The Codex child
 // runs in a private scratch directory (/tmp/codex-bridge-*/cwd) and says so in
 // its context; a Codex model then habitually passes that directory as the
 // working directory of the caller's shell tool, which `cd`s into a path that
@@ -105,6 +124,8 @@ type chatRequest struct {
 	Stream          bool            `json:"stream"`
 	StreamOptions   *streamOptions  `json:"stream_options"`
 	ReasoningEffort string          `json:"reasoning_effort"`
+	Verbosity       string          `json:"verbosity"`
+	ServiceTier     string          `json:"service_tier"`
 	N               *int            `json:"n"`
 	Tools           json.RawMessage `json:"tools"`
 	ToolChoice      json.RawMessage `json:"tool_choice"`
@@ -113,7 +134,10 @@ type chatRequest struct {
 	ResponseFormat  *struct {
 		Type       string `json:"type"`
 		JSONSchema *struct {
-			Schema json.RawMessage `json:"schema"`
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Strict      *bool           `json:"strict"`
+			Schema      json.RawMessage `json:"schema"`
 		} `json:"json_schema"`
 	} `json:"response_format"`
 	Reasoning *struct {
@@ -185,7 +209,7 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
 	}
 
-	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: normalizeEffort(cr.ReasoningEffort), Summary: "auto"}
+	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: normalizeEffort(cr.ReasoningEffort)}
 	if cr.Reasoning != nil {
 		// The Responses-style reasoning object some chat clients send.
 		if cr.Reasoning.Summary != "" {
@@ -196,12 +220,23 @@ func ParseRequest(body []byte) (Request, error) {
 		}
 	}
 	switch req.Summary {
-	case "auto", "concise", "detailed", "none":
+	case "", "auto", "concise", "detailed", "none":
 	default:
 		return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("reasoning.summary %q must be auto, concise, detailed or none", req.Summary)}
 	}
+	switch req.Verbosity = strings.ToLower(strings.TrimSpace(cr.Verbosity)); req.Verbosity {
+	case "", "low", "medium", "high":
+	default:
+		return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("verbosity %q must be low, medium or high", cr.Verbosity)}
+	}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage
+	}
+	// The API's other tiers (auto, default, flex, scale) run as the plan's
+	// default: the catalog offers priority only.
+	switch strings.ToLower(strings.TrimSpace(cr.ServiceTier)) {
+	case "priority", "fast":
+		req.ServiceTier = "priority"
 	}
 
 	var system []string
@@ -229,27 +264,31 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "the last message must be from the user or a tool result"}
 	}
 	req.Instructions = strings.Join(system, "\n\n")
-	if req.Instructions == "" {
-		req.Instructions = DefaultInstructions
-	}
 	if err := parseTools(&req, cr); err != nil {
 		return Request{}, err
-	}
-	if len(req.Tools) > 0 {
-		req.Instructions += "\n\n" + ClientToolsNote
 	}
 	if rf := cr.ResponseFormat; rf != nil {
 		switch rf.Type {
 		case "", "text":
 		case "json_schema":
-			if rf.JSONSchema == nil || !present(rf.JSONSchema.Schema) {
+			js := rf.JSONSchema
+			if js == nil || !present(js.Schema) {
 				return Request{}, Unsupported{Code: "invalid_request", Msg: "response_format json_schema needs json_schema.schema"}
 			}
-			req.OutputSchema = rf.JSONSchema.Schema
+			if js.Strict != nil && *js.Strict {
+				req.OutputSchema = js.Schema
+				break
+			}
+			// Codex sends every output schema with strict on, and the API
+			// refuses strict for a schema strict mode cannot take (measured on
+			// gpt-6-luna: an optional property, no additionalProperties false).
+			// Without strict the API constrains nothing either: the model is
+			// given the schema.
+			req.addNote(schemaNote(js.Name, js.Description, js.Schema))
 		case "json_object":
 			// No schema to constrain with: an instruction, as with OpenAI's own
 			// JSON mode, which also requires the prompt to ask for JSON.
-			req.Instructions += "\n\nRespond with a single valid JSON object and nothing else."
+			req.addNote("Respond with a single valid JSON object and nothing else.")
 		default:
 			return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("response_format type %q is not supported", rf.Type)}
 		}
@@ -330,16 +369,62 @@ func parseTools(req *Request, cr chatRequest) error {
 	}
 	switch {
 	case choice == "required":
-		req.Instructions += "\n\nYou must call at least one of the provided tools before you answer."
+		req.addNote("You must call at least one of the provided tools before you answer.")
 	case strings.HasPrefix(choice, "function:"):
-		req.Instructions += "\n\nYou must call the tool " + strings.TrimPrefix(choice, "function:") + " before you answer."
+		req.addNote("You must call the tool " + strings.TrimPrefix(choice, "function:") + " before you answer.")
 	case choice != "auto":
 		return Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("tool_choice %q is not supported", choice)}
 	}
 	if cr.ParallelTools != nil && !*cr.ParallelTools {
-		req.Instructions += "\n\nCall at most one tool at a time."
+		req.addNote("Call at most one tool at a time.")
 	}
 	return nil
+}
+
+// schemaNote asks for JSON that follows a json_schema response format sent
+// without strict.
+func schemaNote(name, description string, schema json.RawMessage) string {
+	var compact bytes.Buffer
+	if json.Compact(&compact, schema) != nil {
+		compact.Reset()
+		compact.Write(schema)
+	}
+	note := "Respond with a single valid JSON object that follows this JSON Schema, and nothing else."
+	if name != "" {
+		note = fmt.Sprintf("Respond with a single valid JSON object that follows the JSON Schema %q below, and nothing else.", name)
+	}
+	if description != "" {
+		note += " " + description
+	}
+	return note + "\n" + compact.String()
+}
+
+// addNote appends an instruction that stands in for an API feature Codex
+// lacks.
+func (r *Request) addNote(note string) {
+	if r.Instructions == "" {
+		r.Instructions = note
+		return
+	}
+	r.Instructions += "\n\n" + note
+}
+
+// instructions are what the child receives as baseInstructions. A
+// ParityCatalog child (parity) gets the client's instructions as they are.
+// One on the CLI's own catalog needs DefaultInstructions in place of none,
+// and ClientToolsNote with tools.
+func (r Request) instructions(parity bool) string {
+	if parity {
+		return r.Instructions
+	}
+	text := r.Instructions
+	if text == "" {
+		text = DefaultInstructions
+	}
+	if len(r.Tools) > 0 {
+		text += "\n\n" + ClientToolsNote
+	}
+	return text
 }
 
 // normalizeEffort maps OpenAI's effort words onto Codex's. Codex has no

@@ -19,8 +19,34 @@ func simpleRequest() Request {
 		Input: []UserInput{{Type: "text", Text: "Reply with exactly: pong"}}}
 }
 
+// templateSeed is the text of the fork-cache template's developer seed, "" if
+// none was injected.
+func templateSeed(t *testing.T, home string) string {
+	t.Helper()
+	raw, _ := os.ReadFile(filepath.Join(home, "cache_rpc.jsonl"))
+	for _, line := range strings.Split(string(raw), "\n") {
+		var rpc struct {
+			Method string `json:"method"`
+			Params struct {
+				Items []struct {
+					Role    string `json:"role"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"items"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &rpc) == nil && rpc.Method == "thread/inject_items" && len(rpc.Params.Items) == 1 &&
+			rpc.Params.Items[0].Role == "developer" && len(rpc.Params.Items[0].Content) == 1 {
+			return rpc.Params.Items[0].Content[0].Text
+		}
+	}
+	return ""
+}
+
 // Verify the caller guidance reaches the native thread on both cache paths;
-// plain chat must retain the caller's original instructions.
+// plain chat must retain the caller's original instructions. A fork-cache
+// thread carries them as its template's developer seed and nowhere else.
 func TestCallerTaskPersistenceReachesNativeThread(t *testing.T) {
 	for _, cache := range []bool{false, true} {
 		for _, tools := range []bool{false, true} {
@@ -47,6 +73,12 @@ func TestCallerTaskPersistenceReachesNativeThread(t *testing.T) {
 				}
 				if err := json.Unmarshal(b, &native); err != nil {
 					t.Fatal(err)
+				}
+				if cache {
+					if native.Instructions != "" {
+						t.Fatalf("template baseInstructions = %q, want none: the seed carries them", native.Instructions)
+					}
+					native.Instructions = templateSeed(t, home)
 				}
 				if !tools {
 					if native.Instructions != "You are Hermes." {
@@ -237,5 +269,52 @@ func TestMissingBinaryIs503(t *testing.T) {
 	var ne *NativeError
 	if !errors.As(err, &ne) || ne.Status != 503 || ne.Code != "binary_missing" {
 		t.Fatalf("err = %v, want 503 binary_missing", err)
+	}
+}
+
+// The client's reasoning effort reaches the child as config: Codex 0.174.0
+// does not apply turn/start's effort on its own. No effort, no override.
+func TestEffortIsSetAsChildConfig(t *testing.T) {
+	for _, cache := range []bool{false, true} {
+		for _, effort := range []string{"high", ""} {
+			t.Run(fmt.Sprintf("cache=%t/effort=%q", cache, effort), func(t *testing.T) {
+				r, home := fakeRunner(t, "ok")
+				r.ForkCache = cache
+				req := simpleRequest()
+				req.Effort = effort
+				if _, err := r.Run(context.Background(), req, nil); err != nil {
+					t.Fatal(err)
+				}
+				args, _, _, _ := readStarted(t, home)
+				joined := strings.Join(args, " ")
+				has := strings.Contains(joined, "model_reasoning_effort=")
+				if effort == "" && has {
+					t.Fatalf("no effort requested, yet the child got one: %v", args)
+				}
+				if effort != "" && !strings.Contains(joined, `-c model_reasoning_effort="high"`) {
+					t.Fatalf("child args %v: effort high is missing", args)
+				}
+			})
+		}
+	}
+}
+
+// verbosity is an API parameter: it reaches the child as model_verbosity,
+// and a value the API does not define is refused, not dropped.
+func TestVerbosityReachesTheChild(t *testing.T) {
+	req, err := ParseRequest([]byte(`{"model":"gpt-6.1-sol","verbosity":"High","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil || req.Verbosity != "high" {
+		t.Fatalf("verbosity = %q, err %v", req.Verbosity, err)
+	}
+	if _, err := ParseRequest([]byte(`{"model":"gpt-6.1-sol","verbosity":"loud","messages":[{"role":"user","content":"hi"}]}`)); err == nil {
+		t.Fatal("verbosity loud was accepted")
+	}
+	r, home := fakeRunner(t, "ok")
+	if _, err := r.Run(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	args, _, _, _ := readStarted(t, home)
+	if !strings.Contains(strings.Join(args, " "), `-c model_verbosity="high"`) {
+		t.Fatalf("child args %v: verbosity high is missing", args)
 	}
 }

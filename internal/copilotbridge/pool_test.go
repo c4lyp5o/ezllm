@@ -88,12 +88,14 @@ func TestPoolCLIHelper(t *testing.T) {
 			reply(map[string]any{"sessionId": sid})
 		case "session.send":
 			sends++
-			if mode == "cache" && sends == 2 {
-				var prompt string
-				json.Unmarshal(req.Params["prompt"], &prompt)
-				if prompt != "User: next" {
-					os.Exit(9)
-				}
+			var prompt string
+			json.Unmarshal(req.Params["prompt"], &prompt)
+			if mode == "cache" && sends == 2 && prompt != "User: next" {
+				os.Exit(9)
+			}
+			// A native session sends the user's words as written.
+			if strings.HasPrefix(mode, "cache-native") && prompt != map[int]string{1: "start", 2: "next"}[sends] {
+				os.Exit(9)
 			}
 			if mode == "image-isolation" {
 				var attachments []ImageAttachment
@@ -140,6 +142,15 @@ func TestPoolCLIHelper(t *testing.T) {
 						}
 						ev["data"] = map[string]any{"totalNanoAiu": 1000 * count, "accountingSnapshot": map[string]any{"totalPremiumRequestCost": count, "tokenDetails": map[string]any{"input": map[string]any{"tokenCount": 10 * count}, "cache_read": map[string]any{"tokenCount": 100 * max(count-1, 0)}, "cache_write": map[string]any{"tokenCount": 90 * min(count, 1)}, "output": map[string]any{"tokenCount": 5 * count}}}}
 					}
+					if strings.HasSuffix(mode, "-calls") {
+						// CLI 1.0.123: tokens once per model call, running totals without them.
+						read, write := 100, 0
+						if sends == 1 {
+							read, write = 0, 90
+						}
+						event("assistant.usage", map[string]any{"model": "gpt-6-luna", "inputTokens": 10 + read + write, "outputTokens": 5, "cacheReadTokens": read, "cacheWriteTokens": write})
+						ev["data"] = map[string]any{"totalNanoAiu": 1000 * sends, "totalPremiumRequests": sends}
+					}
 					event("session.usage_checkpoint", ev["data"])
 				}
 				event("session.idle", map[string]any{})
@@ -153,6 +164,27 @@ func TestPoolCLIHelper(t *testing.T) {
 			}
 			event("session.usage_checkpoint", ev["data"])
 			event("session.idle", map[string]any{})
+		case "session.history.importConversation":
+			// CLI 1.0.114 has no import; a "native" mode is CLI 1.0.123, which
+			// echoes each imported event before it answers.
+			var sessionID string
+			json.Unmarshal(req.Params["sessionId"], &sessionID)
+			switch {
+			case !strings.Contains(mode, "native"):
+				out(map[string]any{"id": req.ID, "error": map[string]any{"code": -32601, "message": "Unhandled method session.history.importConversation"}})
+			case sessionID == "":
+				out(map[string]any{"id": req.ID, "error": map[string]any{"code": -32603, "message": "Session not found for sessionId: "}})
+			default:
+				var events []struct {
+					Type string `json:"type"`
+					Data any    `json:"data"`
+				}
+				json.Unmarshal(req.Params["events"], &events)
+				for _, e := range events {
+					event(e.Type, e.Data)
+				}
+				reply(nil)
+			}
 		case "session.delete":
 			if mode == "negative-delete" {
 				reply(map[string]any{"success": false})

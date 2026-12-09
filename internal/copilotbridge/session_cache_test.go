@@ -20,6 +20,10 @@ func cacheTurn(t *testing.T, body string) ChannelTurn {
 const cacheFirst = `{"model":"gpt-6-luna","messages":[{"role":"system","content":"brief"},{"role":"user","content":"start"}]}`
 const cacheNext = `{"model":"gpt-6-luna","messages":[{"role":"system","content":"brief"},{"role":"user","content":"start"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]}`
 
+// With an earlier exchange, so a CLI without the import runs a transcript.
+const cacheLongFirst = `{"model":"gpt-6-luna","messages":[{"role":"system","content":"brief"},{"role":"user","content":"earlier"},{"role":"assistant","content":"noted"},{"role":"user","content":"start"}]}`
+const cacheLongNext = `{"model":"gpt-6-luna","messages":[{"role":"system","content":"brief"},{"role":"user","content":"earlier"},{"role":"assistant","content":"noted"},{"role":"user","content":"start"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]}`
+
 func TestCompletedCacheRequiresExactHistoryAndConfig(t *testing.T) {
 	entry := completedFrom(cacheTurn(t, cacheFirst), Result{Text: "ok"})
 	next := cacheTurn(t, cacheNext)
@@ -53,42 +57,55 @@ func TestCompletedCacheRequiresExactHistoryAndConfig(t *testing.T) {
 		t.Fatal("oversize history retained")
 	}
 }
+
+// The same on a CLI that cannot import history (a transcript session, CLI
+// 1.0.114), on one that can (a native session), and on one that reports tokens
+// per model call (CLI 1.0.123): the helper checks each send.
 func TestSessionCacheHTTPReusesOnlyCompletedPrefixAndBillsDeltas(t *testing.T) {
-	r, path := poolRig(t, "cache")
-	r.SessionCache = true
-	s := &Server{Runner: r, Token: "t", Models: []Model{{ID: "gpt-6-luna"}}}
-	for i, body := range []string{cacheFirst, cacheNext} {
-		rec := postChat(s, body)
-		if rec.Code != 200 {
-			t.Fatalf("turn %d: %d %s", i, rec.Code, rec.Body.String())
-		}
-		var out struct {
-			Usage struct {
-				Prompt  int     `json:"prompt_tokens"`
-				Output  int     `json:"completion_tokens"`
-				Premium float64 `json:"copilot_premium_requests"`
+	for _, mode := range []string{"cache", "cache-native", "cache-native-calls"} {
+		t.Run(mode, func(t *testing.T) {
+			r, path := poolRig(t, mode)
+			r.SessionCache = true
+			s := &Server{Runner: r, Token: "t", Models: []Model{{ID: "gpt-6-luna"}}}
+			for i, body := range []string{cacheLongFirst, cacheLongNext} {
+				rec := postChat(s, body)
+				if rec.Code != 200 {
+					t.Fatalf("turn %d: %d %s", i, rec.Code, rec.Body.String())
+				}
+				var out struct {
+					Usage struct {
+						Prompt  int     `json:"prompt_tokens"`
+						Output  int     `json:"completion_tokens"`
+						Premium float64 `json:"copilot_premium_requests"`
+					}
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+					t.Fatal(err)
+				}
+				wantPrompt := 100
+				if i > 0 {
+					wantPrompt = 110
+				}
+				if out.Usage.Prompt != wantPrompt || out.Usage.Output != 5 || out.Usage.Premium != 1 {
+					t.Fatalf("turn %d billed cumulative usage: %+v", i, out.Usage)
+				}
 			}
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
-		wantPrompt := 100
-		if i > 0 {
-			wantPrompt = 110
-		}
-		if out.Usage.Prompt != wantPrompt || out.Usage.Output != 5 || out.Usage.Premium != 1 {
-			t.Fatalf("turn %d billed cumulative usage: %+v", i, out.Usage)
-		}
-	}
-	_, calls := poolCalls(t, path)
-	joined := strings.Join(calls, "\n")
-	if strings.Count(joined, "session.create") != 1 || strings.Count(joined, "session.send") != 2 || strings.Contains(joined, "session.delete") {
-		t.Fatalf("session not retained: %v", calls)
-	}
-	r.Close()
-	_, calls = poolCalls(t, path)
-	if strings.Count(strings.Join(calls, "\n"), "session.delete") != 1 {
-		t.Fatal("idle retained session not deleted at close")
+			_, calls := poolCalls(t, path)
+			joined := strings.Join(calls, "\n")
+			if strings.Count(joined, "session.create") != 1 || strings.Count(joined, "session.send") != 2 || strings.Contains(joined, "session.delete") {
+				t.Fatalf("session not retained: %v", calls)
+			}
+			// The probe, then on CLI 1.0.123 the earlier exchange; the
+			// continuation imports nothing.
+			if want := map[string]int{"cache": 1, "cache-native": 2, "cache-native-calls": 2}[mode]; strings.Count(joined, "importConversation") != want {
+				t.Fatalf("import calls %d, want %d: %v", strings.Count(joined, "importConversation"), want, calls)
+			}
+			r.Close()
+			_, calls = poolCalls(t, path)
+			if strings.Count(strings.Join(calls, "\n"), "session.delete") != 1 {
+				t.Fatal("idle retained session not deleted at close")
+			}
+		})
 	}
 }
 func TestSessionCacheMismatchDeletesBeforeFreshSend(t *testing.T) {

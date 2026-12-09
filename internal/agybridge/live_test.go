@@ -150,3 +150,50 @@ func TestLiveHTTP(t *testing.T) {
 		t.Logf("stream=%v wall=%s answer/usage/terminal checks passed", stream, time.Since(began).Round(time.Millisecond))
 	}
 }
+
+// A plain turn streams the answer as it is written (text_delta fragments,
+// CLI headless docs), and reasoning_effort selects the model of that level.
+func TestLiveEffortModelAndStreaming(t *testing.T) {
+	bin, home := liveCLI(t)
+	p, err := RunPreflight(context.Background(), bin, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// EZLLM_AGY_EFFORT picks the level (default high); Google sometimes has no
+	// capacity for one level, which the CLI waits out until the time limit.
+	effort := os.Getenv("EZLLM_AGY_EFFORT")
+	if effort == "" {
+		effort = "high"
+	}
+	var asked, model string
+	for _, m := range p.Models {
+		if base, ok := strings.CutSuffix(m.ID, "-low"); ok && effortModel(m.ID, effort, p.Models) == base+"-"+effort {
+			asked, model = m.ID, base+"-"+effort
+			break
+		}
+	}
+	if model == "" {
+		t.Skipf("no model on this plan lists both a -low and a -%s level: %+v", effort, p.Models)
+	}
+	t.Logf("%s at effort %s runs as %s", asked, effort, model)
+	r := &Runner{Bin: bin, Home: home, Timeout: 120 * time.Second}
+	var deltas int
+	var first time.Duration
+	start := time.Now()
+	res, err := r.Run(context.Background(), Request{Model: model, Prompt: "Write eight numbered sentences about rivers, one per line."},
+		func(string) error {
+			if deltas == 0 {
+				first = time.Since(start)
+			}
+			deltas++
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("%+v", asNative(err))
+	}
+	total := time.Since(start)
+	t.Logf("model %s: %d deltas, first at %s of %s, %d chars, usage %+v", model, deltas, first.Round(time.Millisecond), total.Round(time.Millisecond), len(res.Text), res.Usage)
+	if deltas < 2 {
+		t.Fatalf("the answer arrived in %d piece(s): not streamed", deltas)
+	}
+}

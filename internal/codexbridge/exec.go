@@ -50,13 +50,22 @@ func (r *Runner) runExec(ctx context.Context, req Request, sink func(Delta) erro
 
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
 		"--ignore-rules", "--sandbox", SandboxPolicy, "-C", cwd}
-	args = append(args, LockdownArgs(false)...)
-	args = append(args, "-m", req.Model, "-c", "instructions="+strconv.Quote(req.Instructions))
+	// The exec channel takes the ParityCatalog too. Its instructions keep
+	// DefaultInstructions in place of none: unlike baseInstructions on the
+	// app-server, an empty instructions setting was never measured here.
+	args = append(args, LockdownArgs(false, r.Catalog.Path())...)
+	args = append(args, "-m", req.Model, "-c", "instructions="+strconv.Quote(req.instructions(false)))
 	if req.Effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(req.Effort))
 	}
 	if req.Summary != "" {
 		args = append(args, "-c", "model_reasoning_summary="+strconv.Quote(req.Summary))
+	}
+	if req.Verbosity != "" {
+		args = append(args, "-c", "model_verbosity="+strconv.Quote(req.Verbosity))
+	}
+	if req.ServiceTier != "" {
+		args = append(args, "-c", "service_tier="+strconv.Quote(req.ServiceTier))
 	}
 	if present(req.OutputSchema) {
 		schema := filepath.Join(tmp, "output-schema.json")

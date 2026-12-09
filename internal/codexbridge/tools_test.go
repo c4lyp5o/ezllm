@@ -23,6 +23,55 @@ func spawnCount(t *testing.T, home string) int {
 	return len(strings.Fields(string(b)))
 }
 
+func firstMap(v []any) (map[string]any, bool) {
+	if len(v) == 0 {
+		return nil, false
+	}
+	m, ok := v[0].(map[string]any)
+	return m, ok
+}
+
+// A text request keeps the full lockdown: no code-mode host, no direct tool
+// namespace, the catalog's truncation untouched.
+func TestLockdownArgsChangeOnlyForToolRequests(t *testing.T) {
+	text := strings.Join(LockdownArgs(false, ""), " ")
+	if !strings.Contains(text, "--disable code_mode_host") || strings.Contains(text, "direct_only_tool_namespaces") || strings.Contains(text, "tool_output_token_limit") {
+		t.Fatalf("text-request args = %s", text)
+	}
+	tools := strings.Join(LockdownArgs(true, ""), " ")
+	if strings.Contains(tools, "--disable code_mode_host") || !strings.Contains(tools, `direct_only_tool_namespaces=["client"]`) || !strings.Contains(tools, "tool_output_token_limit=1000000") {
+		t.Fatalf("tool-request args = %s", tools)
+	}
+	// with a parity catalog there is no code mode at all: the host stays off
+	// and the client's tools need no direct-only namespace
+	parity := strings.Join(LockdownArgs(true, "/home/codex/codex-parity-catalog.json"), " ")
+	if !strings.Contains(parity, "--disable code_mode_host") || strings.Contains(parity, "direct_only_tool_namespaces") ||
+		!strings.Contains(parity, "tool_output_token_limit=1000000") || !strings.Contains(parity, `model_catalog_json="/home/codex/codex-parity-catalog.json"`) {
+		t.Fatalf("parity tool-request args = %s", parity)
+	}
+	for _, args := range [][]string{LockdownArgs(false, ""), LockdownArgs(true, "x")} {
+		joined := strings.Join(args, " ")
+		for _, kv := range QuietContext {
+			if !strings.Contains(joined, "-c "+kv) {
+				t.Fatalf("args lack %s: %s", kv, joined)
+			}
+		}
+	}
+}
+
+// A parity turn declares the client's tools as the plain functions an API
+// call sends; a code-mode turn keeps them in the direct-only namespace.
+func TestParityToolsArePlainFunctions(t *testing.T) {
+	specs := dynamicTools([]ToolSpec{{Name: "get_weather", Description: "Weather.", Parameters: json.RawMessage(`{"type":"object"}`)}}, true)
+	if len(specs) != 1 || specs[0]["type"] != "function" || specs[0]["name"] != "get_weather" {
+		t.Fatalf("plain specs = %v", specs)
+	}
+	ns := dynamicTools([]ToolSpec{{Name: "get_weather"}}, false)
+	if len(ns) != 1 || ns[0]["type"] != "namespace" || ns[0]["name"] != ToolNamespace {
+		t.Fatalf("namespace specs = %v", ns)
+	}
+}
+
 func pidAlive(pid int) bool {
 	_, err := os.Stat("/proc/" + strconv.Itoa(pid))
 	return err == nil
@@ -45,10 +94,17 @@ func TestToolTurnParksAndResumesTheSameChild(t *testing.T) {
 	var ts map[string]any
 	b, _ := os.ReadFile(filepath.Join(home, "thread_start.json"))
 	_ = json.Unmarshal(b, &ts)
-	if specs, _ := ts["dynamicTools"].([]any); len(specs) != 1 {
-		t.Fatalf("dynamicTools not declared: %v", ts)
+	specs, _ := ts["dynamicTools"].([]any)
+	ns, _ := firstMap(specs)
+	inner, _ := ns["tools"].([]any)
+	fn, _ := firstMap(inner)
+	if len(specs) != 1 || ns["type"] != "namespace" || ns["name"] != ToolNamespace || len(inner) != 1 || fn["name"] != "get_weather" || fn["type"] != "function" {
+		t.Fatalf("dynamicTools = %v, want one %q namespace holding get_weather", ts["dynamicTools"], ToolNamespace)
 	}
 	args, _, pid, _ := readStarted(t, home)
+	if joined := strings.Join(args, " "); !strings.Contains(joined, `features.code_mode.direct_only_tool_namespaces=["client"]`) || !strings.Contains(joined, "tool_output_token_limit=1000000") {
+		t.Fatalf("child args %v: the tools must be direct and their results kept whole", args)
+	}
 	for i, a := range args {
 		if a == "code_mode_host" && args[i-1] == "--disable" {
 			t.Fatal("code-mode host disabled on a tool-bearing request: the model could not call the tools")

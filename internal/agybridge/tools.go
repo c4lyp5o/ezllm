@@ -130,6 +130,9 @@ func parseAdaptedRequest(cr chatRequest) (Request, error) {
 	}
 	// Check call/result linkage while retaining the original tool IDs in JSON.
 	// Every continuation replays the full caller transcript into a fresh process.
+	// System messages before the first other message are the system prompt
+	// (Request.System); later ones stay in the transcript, in place.
+	var system []string
 	var transcript []map[string]any
 	pending := map[string]bool{}
 	seen := map[string]bool{}
@@ -167,6 +170,12 @@ func parseAdaptedRequest(cr chatRequest) (Request, error) {
 				}
 				row["tool_calls"] = calls
 			}
+			if len(transcript) == 0 && (m.Role == "system" || m.Role == "developer") {
+				if text != "" {
+					system = append(system, text)
+				}
+				continue
+			}
 		case "tool":
 			if present(m.ToolCalls) || m.ToolCallID == "" || !pending[m.ToolCallID] {
 				return Request{}, invalidTools("tool result must match a pending assistant tool_call_id")
@@ -185,7 +194,7 @@ func parseAdaptedRequest(cr chatRequest) (Request, error) {
 	a.Schema = a.outputSchema()
 	transcriptJSON, _ := json.Marshal(transcript)
 	toolsJSON, _ := json.Marshal(a.Tools)
-	req := Request{Model: cr.Model, Stream: cr.Stream, Adapter: a}
+	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: cr.effort(), Adapter: a, System: strings.TrimSpace(strings.Join(system, "\n\n"))}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage
 	}

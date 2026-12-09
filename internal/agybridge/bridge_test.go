@@ -24,15 +24,16 @@ const measuredIneligible = `{"event":"result","result":{"conversation_id":"","st
 // Measured `agy models` output (1.4.7, personal plan).
 const measuredModels = "Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\nclaude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n"
 
-const okStream = `{"event":"init","conversation_id":"c1","init":{"cwd":"/w","tools":["run_command","write_to_file"],"permission_mode":"request-review"}}
+const okStream = `{"event":"init","conversation_id":"c1","init":{"agent":"ezllm-bridge","cwd":"/w","tools":["run_command","write_to_file"],"permission_mode":"request-review"}}
 {"event":"step_update","conversation_id":"c1","step_index":0,"state":"DONE","step_type":"user_input"}
 {"event":"step_update","conversation_id":"c1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"po"}
 {"event":"step_update","conversation_id":"c1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"ng"}
 {"event":"step_update","conversation_id":"c1","step_index":1,"state":"DONE","step_type":"agent_response"}
 {"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"pong","duration_seconds":3.1,"num_turns":1,"usage":{"input_tokens":120,"output_tokens":30,"thinking_tokens":20,"cache_read_tokens":80,"total_tokens":150}}}`
 
-// fakeAgy writes a shell script that records its argv, env and stdin, then
-// prints stdout. exit is its exit code.
+// fakeAgy writes a shell script that records its argv, env, stdin and the
+// bridge agent it finds in its workspace, then prints stdout. exit is its exit
+// code.
 func fakeAgy(t *testing.T, stdout string, exit int) (bin, dir string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -42,7 +43,7 @@ func fakeAgy(t *testing.T, stdout string, exit int) (bin, dir string) {
 	if err := os.WriteFile(filepath.Join(dir, "out"), []byte(stdout+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + dir + "/argv\nenv > " + dir + "/env\npwd > " + dir + "/cwd\ncat > " + dir + "/stdin\ncat " + dir + "/out\necho 'some stderr' >&2\nexit " + itoa(exit) + "\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + dir + "/argv\nenv > " + dir + "/env\npwd > " + dir + "/cwd\ncat .agents/agents/ezllm-bridge.md > " + dir + "/agent 2>/dev/null\ncat > " + dir + "/stdin\ncat " + dir + "/out\necho 'some stderr' >&2\nexit " + itoa(exit) + "\n"
 	bin = filepath.Join(dir, "agy")
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -81,7 +82,7 @@ func TestRunStreamsDeltasAndUsage(t *testing.T) {
 	}
 
 	argv := read(t, dir+"/argv")
-	for _, want := range []string{"--print=\n", "stream-json", "--disable-slash-commands", "--model\ngemini-3.8-flash-low"} {
+	for _, want := range []string{"--print=\n", "stream-json", "--disable-slash-commands", "--agent\nezllm-bridge\n", "--model\ngemini-3.8-flash-low"} {
 		if !strings.Contains(argv, want) {
 			t.Fatalf("argv lacks %q:\n%s", want, argv)
 		}
@@ -163,13 +164,31 @@ func TestParseRequestBuildsTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "<instructions>\nBe terse.\n</instructions>\n\nEarlier turns of this conversation, oldest first:\n\n<turn role=\"user\">\nhi\n</turn>\n<turn role=\"assistant\">\nhello\n</turn>\n\nReply to the latest user message:\n\nagain"
-	if req.Prompt != want {
-		t.Fatalf("prompt %q", req.Prompt)
+	want := "Earlier turns of this conversation, oldest first:\n\n<turn role=\"user\">\nhi\n</turn>\n<turn role=\"assistant\">\nhello\n</turn>\n\nReply to the latest user message:\n\nagain"
+	if req.Prompt != want || req.System != "Be terse." {
+		t.Fatalf("system %q prompt %q", req.System, req.Prompt)
 	}
-	lone, _ := parseRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"just this"}]}`), false)
-	if lone.Prompt != "just this" {
-		t.Fatalf("a lone message is reframed: %q", lone.Prompt)
+	lone, _ := parseRequest([]byte(`{"model":"m","messages":[{"role":"developer","content":"Be terse."},{"role":"user","content":"just this"}]}`), false)
+	if lone.Prompt != "just this" || lone.System != "Be terse." {
+		t.Fatalf("a lone message is reframed: system %q prompt %q", lone.System, lone.Prompt)
+	}
+}
+
+// The CLI turns a body line that starts with "# " into an XML section, even in
+// a code block: a no-break space after the "#" keeps it as written.
+func TestAgentBodyKeepsHeadingsAsWritten(t *testing.T) {
+	const nb = "\u00a0"
+	for in, want := range map[string]string{
+		"# Role\nYou are X.":            "#" + nb + "Role\nYou are X.",
+		"```sh\n# comment\necho\n```":   "```sh\n#" + nb + "comment\necho\n```",
+		"  # indented\n\t# tab":         "  #" + nb + "indented\n\t#" + nb + "tab",
+		"#  two spaces\r\n# crlf\r":     "#" + nb + " two spaces\r\n#" + nb + "crlf\r",
+		nb + "# after a no-break space": nb + "#" + nb + "after a no-break space",
+		"## Sub\n#tag\n#\n# \n\\# x":    "## Sub\n#tag\n#\n# \n\\# x",
+	} {
+		if got := agentBody(in); got != want {
+			t.Errorf("agentBody(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -329,7 +348,7 @@ func TestServerErrorBeforeOutputKeepsStatus(t *testing.T) {
 }
 
 func TestRunRefusesALoosePermissionMode(t *testing.T) {
-	bin, _ := fakeAgy(t, `{"event":"init","conversation_id":"c","init":{"cwd":"/w","tools":["run_command"],"permission_mode":"always-proceed"}}
+	bin, _ := fakeAgy(t, `{"event":"init","conversation_id":"c","init":{"agent":"ezllm-bridge","cwd":"/w","tools":["run_command"],"permission_mode":"always-proceed"}}
 {"event":"step_update","conversation_id":"c","step_type":"agent_response","text_delta":"leaked"}
 {"event":"result","result":{"status":"SUCCESS","response":"leaked"}}`, 0)
 	r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
@@ -337,6 +356,50 @@ func TestRunRefusesALoosePermissionMode(t *testing.T) {
 	_, err := r.Run(context.Background(), Request{Model: "m", Prompt: "hi"}, func(s string) error { got += s; return nil })
 	if ne := asNative(err); ne.Code != "lockdown" || got != "" {
 		t.Fatalf("always-proceed turn = %+v, streamed %q", ne, got)
+	}
+}
+
+// Every turn runs as the bridge's agent, which has no tools; a schema turn
+// lists only finish, which --json-schema answers through. The system text is
+// the agent's body.
+func TestRunWritesTheToollessAgent(t *testing.T) {
+	bin, dir := fakeAgy(t, okStream, 0)
+	r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
+	_, _ = r.Run(context.Background(), Request{Model: "m", Prompt: "hi", System: "Be brief.\n# Rules\nNo jokes."}, nil)
+	if agent := read(t, dir+"/agent"); !strings.HasSuffix(agent, "commandExecutionPolicy: off\n---\nBe brief.\n#\u00a0Rules\nNo jokes.\n") {
+		t.Fatalf("agent file with system text:\n%s", agent)
+	}
+	for _, schema := range []bool{false, true} {
+		bin, dir := fakeAgy(t, okStream, 0)
+		req := Request{Model: "m", Prompt: "hi"}
+		want := "tools: []\n"
+		if schema {
+			var err error
+			if req, err = parseRequest([]byte(lookupRequest), true); err != nil {
+				t.Fatal(err)
+			}
+			want = "tools: [finish]\n"
+		}
+		r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
+		_, _ = r.Run(context.Background(), req, nil)
+		agent := read(t, dir+"/agent")
+		if !strings.HasPrefix(agent, "---\nname: ezllm-bridge\n") || !strings.Contains(agent, want) || !strings.HasSuffix(agent, "---\n") {
+			t.Fatalf("schema=%v agent file:\n%s", schema, agent)
+		}
+	}
+}
+
+func TestRunRefusesAnotherAgent(t *testing.T) {
+	for _, init := range []string{`{"permission_mode":"request-review"}`, `{"agent":"default","permission_mode":"request-review"}`} {
+		bin, _ := fakeAgy(t, `{"event":"init","conversation_id":"c","init":`+init+`}
+{"event":"step_update","conversation_id":"c","step_type":"agent_response","text_delta":"leaked"}
+{"event":"result","result":{"status":"SUCCESS","response":"leaked"}}`, 0)
+		r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
+		var got string
+		_, err := r.Run(context.Background(), Request{Model: "m", Prompt: "hi"}, func(s string) error { got += s; return nil })
+		if ne := asNative(err); ne.Code != "lockdown" || got != "" {
+			t.Fatalf("init %s = %+v, streamed %q", init, ne, got)
+		}
 	}
 }
 

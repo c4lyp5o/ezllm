@@ -24,10 +24,13 @@ reads it at boot and serves it at `/v1/models`. Measured on a personal plan
 (1.4.7): `gemini-3.8-flash-high|medium|low`, `claude-sonnet-4-6`,
 `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`.
 
-The model sets the reasoning level: choose `gemini-4-hydrogen-high` for high. The bridge
-ignores a client's `reasoning_effort`, because `agy` refuses a turn whose `--effort`
-differs from the level in the model name, and any `--effort` on a Claude model
-(measured on 1.5.13 and 1.5.16).
+The model name carries the reasoning level (`gemini-4-hydrogen-high`). A client's
+`reasoning_effort` picks the listed model of that level: `gemini-4-hydrogen-medium` at
+`high` runs as `gemini-4-hydrogen-high`. `minimal` and `none` are `low`; a level the
+model lacks becomes the highest listed one below it; a model with no levels (Claude) is
+kept. The bridge never passes `--effort`: `agy` refuses a turn whose `--effort` differs
+from the level in the model name, and any `--effort` on a Claude model (measured on
+1.5.13 and 1.5.16).
 
 ## CLI releases
 
@@ -73,23 +76,30 @@ All variables: [environment.md](environment.md#antigravity-bridge).
 
 ## Lockdown
 
-`agy` is a coding agent with its own tools (`run_command`, `write_to_file`, …)
-and it runs **on the ezllm host**, next to `/data`. No flag switches
-those tools off, so the bridge holds them to what headless mode does by default
-and refuses anything looser:
+`agy` is a coding agent with its own tools (`run_command`, `read_file`,
+`search_web`, …) and it runs **on the ezllm host**, next to `/data`. The bridge
+runs every turn as its own agent, which has no tools, and keeps headless mode's
+defaults behind it:
 
+- **No tools.** Each turn runs as `ezllm-bridge`, an agent the bridge writes into
+  the turn's workspace with an empty tool list (`--agent`). The model is offered
+  no file, shell, web or subagent tools, and the CLI refuses a call to one as an
+  unknown tool. A turn with caller tools lists only `finish`, which returns the
+  structured output. The CLI's default agent read files outside the workspace
+  and searched the web without asking (measured on 1.5.26).
 - **No `--dangerously-skip-permissions`.** In print mode a tool that needs
-  approval is soft-denied: the turn continues without it.
-- **Per-turn check.** The CLI's `init` event states its `permission_mode`; a turn
-  that reports anything but `request-review` or `strict` is killed before the
-  model answers (500 `lockdown`).
+  approval is denied, and the turn ends.
+- **Per-turn check.** The CLI's `init` event states its `permission_mode` and its
+  `agent`. A turn that reports a mode other than `request-review` or `strict`, or
+  an agent other than `ezllm-bridge`, is killed before the model answers
+  (500 `lockdown`).
 - **Boot check.** `~/.agy-sub/.gemini/antigravity-cli/settings.json` must not set
   `toolPermission` to anything else, `allowNonWorkspaceAccess: true`,
   `agentMode: "auto"`, or any `permissions.allow` rule. The `trustedWorkspaces`
   the first interactive run writes is fine.
 - **Empty workspace.** Each turn runs in a fresh temp directory that is deleted
-  afterwards, so workspace-scoped reads and writes (auto-allowed) find nothing
-  and leave nothing.
+  afterwards. It holds only the agent file and, for caller tools, the output
+  schema.
 - **Allowlisted environment.** The child gets `PATH`, locale, CA and proxy
   variables and `HOME` — never `EZLLM_MASTER_KEY`, provider keys,
   `GEMINI_API_KEY`, `AGY_ADC_AUTH` or the D-Bus address.
@@ -132,12 +142,11 @@ includes the full CLI turn. Invalid envelopes return `502 invalid_tool_output`
 without leaking JSON into chat. There are no automatic repair prompts. The
 existing router retry/failover policy can handle the upstream failure.
 
-Native agent tool permissions are not loosened. The prompt directs the CLI to
-select caller tools instead of using its built-ins. The CLI's `finish` tool
-may submit structured output; every other reported native tool step fails the
-adapter turn. The submitted output still has to pass validation. This is a detection guard, not a native tools-off
-switch: existing headless lockdown and the empty workspace remain necessary.
-Model compliance is not guaranteed. Route workloads that need proven native
+The bridge's agent offers the model one native tool, the CLI's `finish`, which
+submits the structured output. A call to any other native tool fails as an
+unknown tool, and a reported native tool step still fails the adapter turn. The
+submitted output still has to pass validation. Model compliance is not
+guaranteed. Route workloads that need proven native
 function calling to another provider.
 
 Run the two-turn live proof (uses subscription quota) against your pinned CLI:
@@ -157,9 +166,13 @@ filesystem or shell tools. Use `EZLLM_AGY_MODEL` to test another model.
   `--json-schema`, client tools and tool messages are also refused with 400,
   never dropped. The adapter serializes tool definitions and history into text;
   it does not change the CLI's stream-json input protocol.
-- **History is flattened.** `agy` has no system-prompt flag and no history
-  replay, so system messages and earlier turns travel inside the one prompt as
-  a deterministic transcript.
+- **History is flattened.** `agy` has no history replay, so earlier turns travel
+  inside the one prompt as a deterministic transcript. System messages become the
+  model's system instructions: the bridge writes them into its agent. With caller
+  tools, only those before the first other message do; later ones stay in the
+  transcript. A line that starts with `# ` reaches the model with a no-break space
+  after the `#`, because the CLI would otherwise turn it into an XML section, even
+  inside a code block.
 - **Quota exhaustion** reaches the router as 429, so a combo moves on. The plan's
   limits are on the provider card: see [Plan limits](#plan-limits-on-the-provider-card).
 - **No capacity at Google looks like a timeout.** The CLI waits and
@@ -169,12 +182,19 @@ filesystem or shell tools. Use `EZLLM_AGY_MODEL` to test another model.
   `.gemini/antigravity-cli/log/` in the login folder: look for `attempt 1 failed`.
 - **One process per request.** A trivial turn takes ~4.5–6 s and ~207 MB RSS
   (measured); `EZLLM_AGY_BRIDGE_CONCURRENCY` (default 1) caps them.
-- **No token-by-token streaming.** The CLI delivers the answer in one chunk at
-  the end of the turn; a streaming client gets a single content delta.
-- **Harness overhead.** Every turn carries the CLI's agent prompt: ~6.7k input
-  tokens on Gemini; the earlier Claude sample reported ~4k native cold input
-  plus ~3.8k separate cache reads, measured on a one-word reply. Cached reads
-  are separate from native input, then included in the OpenAI prompt total.
+- **Plain chat streams as it is written.** Measured on 1.5.24: an eight-sentence answer
+  came in 32 deltas, the first at 4.6 s of a 6.2 s turn. Requests with caller tools
+  still arrive whole: the bridge validates the complete envelope first.
+- **Harness overhead.** Every turn still carries part of the CLI's own prompt:
+  workspace details, notes on background tasks and artifacts, and short
+  guidelines. Measured on 1.5.26 with `gemini-4-hydrogen-low`, "Say ok." took
+  2,528 input tokens; the CLI's default agent took 9,901. Cached reads are
+  separate from native input, then included in the OpenAI prompt total. Your
+  message also reaches the model inside the CLI's `<USER_REQUEST>` tags with the
+  current time, and a resumed turn adds a short notice from the CLI.
+- **Length and sampling settings are ignored.** The CLI sets its own output limit
+  and sampling, so `max_tokens`, `max_completion_tokens`, `temperature`, `top_p`,
+  `stop` and `seed` change nothing. A reply is never cut to fit `max_tokens`.
 
 ## Plan limits on the provider card
 

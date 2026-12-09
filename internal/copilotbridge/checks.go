@@ -128,6 +128,9 @@ func liveToolDefs() []toolDef {
 	return []toolDef{weather, clock}
 }
 
+// hasTokens is the usage proof: a real turn reads input and writes output.
+func hasTokens(u Usage) bool { return u.PromptTokens > 0 && u.CompletionTokens > 0 }
+
 // LivePlain drives one plain turn and judges that an answer came back with usage
 // attached. The text is judged, never printed: a check must not paste a model's
 // words into a build log.
@@ -142,8 +145,9 @@ func LivePlain(ctx context.Context, r *Runner, model string) error {
 	if !strings.Contains(strings.ToLower(res.Text), "pong") {
 		return fmt.Errorf("the answer did not follow the prompt (%d chars back)", len(res.Text))
 	}
-	if res.Usage.CompletionTokens <= 0 && res.Usage.NanoAIU == 0 {
-		return errors.New("the turn reported no usage at all")
+	// AI credits alone do not do: a client reads the tokens as `usage`.
+	if !hasTokens(res.Usage) {
+		return errors.New("the turn reported no token counts")
 	}
 	return nil
 }
@@ -180,18 +184,44 @@ func LiveTools(ctx context.Context, r *Runner, model string) error {
 			return fmt.Errorf("the %s call came back with no arguments", c.Name)
 		}
 	}
-	// The caller's next request is a fresh session with the results replayed as
-	// text; if that cannot answer, a tool loop would stall after one step.
-	replay := ChannelTurn{
-		Model:  model,
-		Prompt: liveToolPrompt + "\n\nTool result for weather: {\"city\":\"Kuala Lumpur\",\"temp_c\":31}\nTool result for clock: {\"local_time\":\"09:41\"}\n\nAnswer in one short sentence using those results.",
+	// The caller's next request carries the calls and their results, as a client
+	// sends them. A CLI that imports history gets them as real turns and the
+	// model runs over them; an older one gets the transcript. Either way the
+	// answer must use the results, or a tool loop would stall after one step.
+	calls := make([]map[string]any, 0, len(first.ToolCalls))
+	results := make([]map[string]any, 0, len(first.ToolCalls))
+	for _, c := range first.ToolCalls {
+		calls = append(calls, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": c.Arguments}})
+		result := `{"local_time":"09:41"}`
+		if c.Name == "weather" {
+			result = `{"city":"Kuala Lumpur","temp_c":31}`
+		}
+		results = append(results, map[string]any{"role": "tool", "tool_call_id": c.ID, "content": result})
 	}
-	second, err := r.RunChannel(ctx, replay, nil)
+	messages := []map[string]any{{"role": "user", "content": liveToolPrompt}, {"role": "assistant", "content": first.Text, "tool_calls": calls}}
+	for _, m := range results {
+		messages = append(messages, m)
+	}
+	body, _ := json.Marshal(map[string]any{"model": model, "messages": messages, "tools": liveToolDefs()})
+	req, err := ParseRequest(body)
+	if err != nil {
+		return fmt.Errorf("the replay request: %w", err)
+	}
+	r.mu.Lock()
+	refused := r.stages["history_import_refused"].count
+	r.mu.Unlock()
+	second, err := r.RunChannel(ctx, ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Tools: req.Tools, Native: req.Native}, nil)
 	if err != nil {
 		return fmt.Errorf("the replay turn: %w", err)
 	}
-	if strings.TrimSpace(second.Text) == "" {
-		return errors.New("the replay turn produced no answer")
+	r.mu.Lock()
+	refusedNow := r.stages["history_import_refused"].count
+	r.mu.Unlock()
+	if refusedNow != refused {
+		return errors.New("the CLI refused the imported history, so tool loops would run as transcripts")
+	}
+	if !strings.Contains(second.Text, "31") && !strings.Contains(second.Text, "9:41") {
+		return fmt.Errorf("the replay answer did not use the results (%d chars back, %d calls)", len(second.Text), len(second.ToolCalls))
 	}
 	return nil
 }
@@ -213,7 +243,7 @@ func LiveSessionCache(ctx context.Context, r *Runner, model string) error {
 		if err != nil {
 			return Result{}, err
 		}
-		return r.RunChannel(ctx, ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, cacheHistory: canonicalCacheHistory(body)}, nil)
+		return r.RunChannel(ctx, ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Native: req.Native, cacheHistory: canonicalCacheHistory(body)}, nil)
 	}
 	r.mu.Lock()
 	before := r.stages["session_cache_hit"].count
@@ -222,7 +252,7 @@ func LiveSessionCache(ctx context.Context, r *Runner, model string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(strings.ToLower(first.Text), "pong") || first.Usage.CompletionTokens <= 0 {
+	if !strings.Contains(strings.ToLower(first.Text), "pong") || !hasTokens(first.Usage) {
 		return errors.New("initial cache turn failed its answer/usage proof")
 	}
 	messages = append(messages, map[string]any{"role": "assistant", "content": first.Text}, map[string]any{"role": "user", "content": livePlainPrompt})
@@ -233,7 +263,7 @@ func LiveSessionCache(ctx context.Context, r *Runner, model string) error {
 	r.mu.Lock()
 	after := r.stages["session_cache_hit"].count
 	r.mu.Unlock()
-	if first.SessionID == "" || next.SessionID != first.SessionID || after != before+1 || !strings.Contains(strings.ToLower(next.Text), "pong") || next.Usage.CompletionTokens <= 0 {
+	if first.SessionID == "" || next.SessionID != first.SessionID || after != before+1 || !strings.Contains(strings.ToLower(next.Text), "pong") || !hasTokens(next.Usage) {
 		return errors.New("completed-session continuation failed its identity/answer/usage proof")
 	}
 	return nil

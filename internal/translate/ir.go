@@ -133,9 +133,10 @@ type RequestIR struct {
 	Stop              []string
 	Stream            bool
 	ParallelToolCalls *bool
-	// ReasoningEffort is carried to the wires that have an equivalent (chat,
-	// Responses). The Messages encoder drops it, as the legacy path drops
-	// Anthropic thinking: the upstream's default effort applies.
+	// ReasoningEffort is carried to every wire: chat and Responses as is,
+	// Messages as output_config.effort on Claude models that take one
+	// (claude_models.go messagesEffort); elsewhere the upstream's default
+	// effort applies.
 	ReasoningEffort string
 }
 

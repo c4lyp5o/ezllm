@@ -106,16 +106,19 @@ func TestParseRequestFlattensHistoryAndSystem(t *testing.T) {
 
 func TestParseRequestRefusesWhatTheCLICannotCarry(t *testing.T) {
 	cases := map[string]struct{ body, code string }{
-		"non-function tool":     {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom","custom":{"name":"f"}}]}`, "chat_tools_unsupported"},
-		"duplicate tool":        {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}]}`, "invalid_request"},
-		"choice not listed":     {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":{"type":"function","function":{"name":"g"}}}`, "invalid_request"},
-		"legacy functions":      {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
-		"max tokens":            {`{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"max completion tokens": {`{"model":"m","max_completion_tokens":10,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"n>1":                   {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"json format":           {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"image part":            {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
-		"no user turn":          {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
+		"non-function tool":    {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom","custom":{"name":"f"}}]}`, "chat_tools_unsupported"},
+		"duplicate tool":       {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}]}`, "invalid_request"},
+		"choice not listed":    {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":{"type":"function","function":{"name":"g"}}}`, "invalid_request"},
+		"legacy functions":     {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
+		"zero max tokens":      {`{"model":"m","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"string limit":         {`{"model":"m","max_completion_tokens":"10","messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"fractional limit":     {`{"model":"m","max_completion_tokens":1.5,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"n>1":                  {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"json format":          {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"schema without name":  {`{"model":"m","response_format":{"type":"json_schema","json_schema":{"schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"schema not an object": {`{"model":"m","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":true}},"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"image part":           {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
+		"no user turn":         {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
 	}
 	for name, tc := range cases {
 		_, err := ParseRequest([]byte(tc.body))
@@ -493,7 +496,7 @@ func (e refusingExec) RunChannel(context.Context, ChannelTurn, func(string) erro
 func TestPlainChatFallsBackToPWhenTheChannelIsRefused(t *testing.T) {
 	var plain int
 	var prompt string
-	s := &Server{Runner: refusingExec{&plain, &prompt}, Token: "t", Models: []Model{{ID: "auto"}}}
+	s := &Server{Runner: refusingExec{&plain, &prompt}, Token: "t", Models: []Model{{ID: "auto"}, {ID: "claude-haiku-5.5"}}}
 	for _, stream := range []string{"false", "true"} {
 		rec := postChat(s, `{"model":"auto","stream":`+stream+`,"messages":[{"role":"system","content":"S"},{"role":"user","content":"x"}]}`)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "from -p") {
@@ -507,6 +510,94 @@ func TestPlainChatFallsBackToPWhenTheChannelIsRefused(t *testing.T) {
 	rec := postChat(s, `{"model":"auto","messages":[{"role":"user","content":"x"}],`+weatherTools+`}`)
 	if rec.Code != http.StatusBadRequest || plain != 2 {
 		t.Errorf("tools: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+	// Nor can it cap the reply: falling back would drop the client's limit.
+	rec = postChat(s, `{"model":"auto","max_tokens":50,"messages":[{"role":"user","content":"x"}]}`)
+	if rec.Code != http.StatusBadRequest || plain != 2 {
+		t.Errorf("limit: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+	// Or hold it to a schema.
+	rec = postChat(s, `{"model":"claude-haiku-5.5","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+	if rec.Code != http.StatusBadRequest || plain != 2 {
+		t.Errorf("schema: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+}
+
+// A json_schema response_format reaches the turn in the SDK's shape, strict and
+// description as sent.
+func TestJSONSchemaReachesTheChannel(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}, {ID: "claude-haiku-5.5"}}}
+	rec := postChat(s, `{"model":"claude-haiku-5.5","response_format":{"type":"json_schema","json_schema":{"name":"answer","description":"d","strict":false,"schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}}},"messages":[{"role":"user","content":"x"}]}`)
+	got, _ := json.Marshal(turn.ResponseFormat)
+	want := `{"jsonSchema":{"description":"d","name":"answer","schema":{"type":"object","properties":{"ok":{"type":"boolean"}}},"strict":false},"type":"json_schema"}`
+	if rec.Code != http.StatusOK || string(got) != want {
+		t.Errorf("%d: format = %s\nwant %s", rec.Code, got, want)
+	}
+	postChat(s, `{"model":"claude-haiku-5.5","response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+	if got, _ := json.Marshal(turn.ResponseFormat); string(got) != `{"jsonSchema":{"name":"answer","schema":{"type":"object"}},"type":"json_schema"}` {
+		t.Errorf("without strict the provider decides, so none is sent: %s", got)
+	}
+	postChat(s, `{"model":"auto","response_format":{"type":"text"},"messages":[{"role":"user","content":"x"}]}`)
+	if turn.ResponseFormat != nil {
+		t.Errorf("text is no format: %v", turn.ResponseFormat)
+	}
+}
+
+func TestOutputLimitsReachTheChannel(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}}}
+	cases := map[string]int{
+		`"max_tokens":300`:                               300,
+		`"max_completion_tokens":200`:                    200,
+		`"max_completion_tokens":200,"max_tokens":300`:   200, // the newer field wins
+		`"max_completion_tokens":null,"max_tokens":300`:  300,
+		`"max_completion_tokens":null,"max_tokens":null`: 0,
+	}
+	for fields, want := range cases {
+		rec := postChat(s, `{"model":"auto",`+fields+`,"messages":[{"role":"user","content":"x"}]}`)
+		if rec.Code != http.StatusOK || turn.MaxOutputTokens != want {
+			t.Errorf("%s: %d, limit %d, want %d", fields, rec.Code, turn.MaxOutputTokens, want)
+		}
+	}
+}
+
+func TestVerbosityReachesTheChannel(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}}}
+	if rec := postChat(s, `{"model":"auto","verbosity":"low","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusOK || turn.Verbosity != "low" {
+		t.Errorf("%d, verbosity %q", rec.Code, turn.Verbosity)
+	}
+	if rec := postChat(s, `{"model":"auto","verbosity":"loud","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "verbosity") {
+		t.Errorf("an undefined verbosity: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Gemini models answer in free text whatever the schema, and auto may pick one:
+// the request is refused with the 400 the router fails over on, so another hop
+// can hold the reply to the schema.
+func TestSchemasAreRefusedWhereTheReplyMayIgnoreThem(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	models := []Model{{ID: "auto"}, {ID: "gemini-4-hydrogen"}, {ID: "Gemini-4-Carbon"}, {ID: "gpt-6.1-terra"}, {ID: "mai-code-2"}, {ID: "claude-haiku-5.5"}}
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: models}
+	for _, m := range models {
+		turn = ChannelTurn{}
+		rec := postChat(s, `{"model":"`+m.ID+`","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+		refused := rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), `"code":"chat_parameter_unsupported"`)
+		if want := m.ID == "auto" || strings.HasPrefix(strings.ToLower(m.ID), "gemini-"); refused != want || (!want && turn.ResponseFormat == nil) {
+			t.Errorf("%s: %d %s, refused %v, want %v", m.ID, rec.Code, rec.Body, refused, want)
+		}
+	}
+	if rec := postChat(s, `{"model":"gemini-4-hydrogen","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusOK {
+		t.Errorf("gemini without a schema: %d %s", rec.Code, rec.Body)
 	}
 }
 

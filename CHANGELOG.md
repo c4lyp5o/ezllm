@@ -4,6 +4,119 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.5.0 — Subscription bridges at API parity
+
+- **GPT and MAI models on Copilot answer at the API's verbosity.** The CLI asked them for
+  `low` verbosity, so replies came out shorter than on the API. Requests now get `medium`,
+  the API's default, or the `verbosity` you send (`low`, `medium` or `high`; any other
+  value is a 400). Claude and Gemini models take no verbosity, so nothing changes for
+  them.
+- **Antigravity sends your system prompt as the model's system instructions.** It used
+  to travel inside the user message, and with caller tools inside a JSON transcript
+  that the bridge's own instructions called data. With caller tools, system messages
+  after the first other message stay in the transcript. A line that starts with `# `
+  reaches the model with a no-break space after the `#`, because the CLI would turn
+  it into an XML section.
+- **Antigravity turns run with no agent tools.** The bridge now runs every turn as its
+  own agent, which offers the model no file, shell, web or subagent tools. The CLI's
+  default agent could read files in the folder above its workspace (`/tmp`, shared
+  with the other bridges) and search the web without asking. Its coding-agent prompt
+  is gone too, so a short turn takes about a quarter of the input tokens (measured:
+  2,528 instead of 9,901). Caller tools still work: their turns list only the CLI's
+  `finish` tool, which returns the structured output.
+- **The Copilot update gate needs token counts.** With the session cache off,
+  `bridge-check copilot --live` passed a turn that reported only AI credits, so a CLI
+  whose usage reads as zero tokens could reach production. Both live checks now
+  require input and output tokens.
+- **Copilot reports tokens on newer CLIs.** From CLI 1.0.115 the usage checkpoint holds
+  only premium requests and AI credits, so token counts and premium requests read as
+  zero. The bridge now adds up the tokens the CLI reports for each model call and reads
+  premium requests from the checkpoint's new field. AI credits were never affected. The
+  updater refused every Copilot CLI from 1.0.115 for this reason; once this version is
+  deployed, its gate can pass newer releases again.
+- **Copilot conversations reach the model as real turns.** On CLI 1.0.116 and newer,
+  earlier messages, tool calls and tool results are imported as the CLI's own history,
+  so the model reads them as on a direct API call, and the system prompt is yours
+  alone. A request that ends with tool results continues the CLI's own tool loop. A
+  single message is native on any CLI. Older CLIs, and histories the import cannot
+  carry, still get the flattened transcript.
+- **JSON schemas work on Copilot.** `response_format` with `json_schema` now holds the
+  reply to your schema, as on the API. The Copilot bridge used to refuse it.
+  `json_object` is still refused: the CLI has no such format. A schema request for a
+  Gemini model, or for `auto`, which may pick one, is refused too: Gemini models answer
+  in free text whatever the schema, so the router sends it elsewhere.
+- **Claude Sonnet 5.5 on Copilot runs at the API's default effort.** Without
+  `reasoning_effort` the CLI ran every model at `medium`. Sonnet 5.5 now runs at `high`,
+  as a direct API call does. Claude Opus 5.5 and Claude Haiku 5.5 stay at `medium`,
+  their API default.
+- **Copilot requests no longer ask for thinking summaries.** The CLI asked for
+  summarized thinking on every request, though the bridge never returns thinking text.
+  Requests now get the API's default: no summary.
+- **Output limits work on Copilot's Claude models.** `max_completion_tokens` (or
+  `max_tokens`) now caps the reply, as on the API. The Copilot bridge used to refuse
+  both, so the router sent every limited request elsewhere; a CLI older than 1.0.113
+  still refuses them. On GPT, MAI and Gemini models the limit changes nothing: the CLI
+  sends them none.
+- **ChatGPT turns carry only what you send.** Codex added about 5,000 tokens to every
+  turn: a skills catalog, multi-agent instructions and tools, a description of its own
+  folder and sandbox, and a code-mode tool that hid your tools inside JavaScript. The
+  bridge now turns all of that off and runs turns with a cleaned copy of Codex's model
+  catalog, so the model gets your messages and tools as a direct API call would: 18
+  input tokens for a two-line request, down from 5,164. Your tools are plain functions,
+  and the model can call several in one reply. `parity_catalog` on the bridge's start
+  line and `/status` shows it is on; `bridge-check codex --live` refuses a CLI that adds
+  context back.
+- **Cached ChatGPT requests no longer tell the model it was interrupted.** Every request
+  on the prompt-cache path carried an empty user message and a "`<turn_aborted>` the user
+  interrupted the previous turn" notice before your conversation. Cache templates now
+  hold your system prompt instead, so the model sees it once and nothing else, and
+  requests still share the template's cache.
+- **JSON schemas without `strict` work on ChatGPT models.** Codex sent every schema with
+  strict on, so one strict mode cannot take, such as one with an optional property, was
+  refused. Without `strict: true` the schema now reaches the model as an instruction,
+  as the API treats it. With `strict: true` it still constrains the answer.
+- **`service_tier: priority` reaches ChatGPT models.** It (or the legacy `fast`) selects
+  the plan's Fast tier; other tiers run at the default.
+- **Changed: ChatGPT requests get the API's defaults and nothing the bridge adds.**
+  Without `verbosity` or `reasoning_effort` a request now runs at `medium`, not the
+  catalog's `low`, and without `reasoning.summary` it gets no reasoning text, not
+  `auto`. The bridge no longer adds "You are a helpful assistant." when you send no
+  system message, nor its notes on where tools run and on finishing long tasks to tool
+  requests. If your client relied on them, put them in your system prompt.
+- **Long tool results reach ChatGPT models whole.** Codex cut each tool result to 10,000
+  tokens by dropping its middle, without telling the model, so a long file read could
+  get a confident wrong answer. Results now pass whole, as with a direct API call.
+- **`reasoning_effort` works on ChatGPT models.** Codex ignored the effort the bridge
+  sent with each turn, so `high` reasoned no more than the default. Effort is now set
+  as the Codex child's config, where it takes effect.
+- **Claude subscription honours effort and thinking.** `output_config` and `thinking`
+  now pass through the Claude bridge, and the CLI uses your effort, or the model's API
+  default when you send none. Before, every request ran at Claude Code's own effort.
+- **Claude requests with thinking turned off work.** Claude Code added a context edit
+  of its own to every request, and the API refused it whenever `thinking` was
+  `disabled`. The bridge now sends your `context_management`, or an empty one.
+- **Claude requests without `thinking` think as they would on the API.** Claude Code
+  turned adaptive thinking on for every model: Claude Haiku 4.5 answered "ok" with 36
+  thinking tokens. The bridge now sends the API's default: adaptive on Claude 5
+  models, off on earlier ones.
+- **The `[1m]` Claude models and the names `haiku`, `sonnet` and `opus` work.** They
+  failed with "There's an issue with the selected model": the suffix and the bare
+  names reached the API, which has no such model ids. Claude 5 models have a 1M
+  context window by default.
+- **Automatic caching works on Claude models.** The bridge dropped a top-level
+  `cache_control`, so a long conversation paid its full prompt on every turn. Now the
+  second call of a 3,750-token conversation costs 4 input tokens, and the rest is read
+  from the cache.
+- **`reasoning_effort` reaches Claude models from chat clients.** Translation maps it to
+  `output_config.effort` on models that take one, instead of dropping it.
+- **Copilot subscription honours `reasoning_effort` and `parallel_tool_calls`.** They
+  reach the Copilot session as its reasoning effort and multiple-tool-calls setting.
+- **Antigravity honours `reasoning_effort`.** It picks the listed model of that level,
+  so `gemini-4-hydrogen-medium` at `high` runs as `gemini-4-hydrogen-high`. This holds
+  for requests with caller tools too.
+- **`verbosity` reaches ChatGPT models.** `low`, `medium` or `high` is now passed to
+  Codex instead of dropped; any other value is refused.
+
 ## v2.4.0 — Client IP behind a proxy
 
 - **Client IP works behind a proxy with nothing set.** The new default

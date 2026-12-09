@@ -29,6 +29,11 @@ type fakeCLI struct {
 	events, aborted []string
 	// ask, if set, is a server request sent before the first event.
 	ask string
+	// canImport is a CLI with session.history.importConversation (1.0.116
+	// and newer). It echoes each imported event before it answers, or after
+	// it with lateEcho; importErr refuses the import itself.
+	canImport, lateEcho bool
+	importErr           string
 
 	mu      sync.Mutex
 	calls   []string
@@ -122,6 +127,40 @@ func (f *fakeCLI) serve(in *bufio.Reader, out io.Writer) {
 			if f.ask != "" {
 				send(`{"jsonrpc":"2.0","id":"srv-1","method":"` + f.ask + `","params":{}}`)
 			}
+			for _, e := range f.events {
+				event(e)
+			}
+		case "session.history.importConversation":
+			var p struct {
+				SessionID string            `json:"sessionId"`
+				Events    []json.RawMessage `json:"events"`
+			}
+			json.Unmarshal(msg.Params, &p)
+			fail := func(code int, m string) {
+				send(`{"jsonrpc":"2.0","id":` + string(msg.ID) + `,"error":{"code":` + strconv.Itoa(code) + `,"message":` + strconv.Quote(m) + `}}`)
+			}
+			switch {
+			case !f.canImport:
+				fail(-32601, "Unhandled method session.history.importConversation")
+			case p.SessionID == "":
+				fail(-32603, "Session not found for sessionId: ")
+			case f.importErr != "":
+				fail(-32602, f.importErr)
+			default:
+				if !f.lateEcho {
+					for _, e := range p.Events {
+						event(string(e))
+					}
+				}
+				reply(`null`)
+				if f.lateEcho {
+					for _, e := range p.Events {
+						event(string(e))
+					}
+				}
+			}
+		case "session.sendMessages":
+			reply(`{"messageIds":[]}`)
 			for _, e := range f.events {
 				event(e)
 			}
@@ -641,6 +680,8 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 			{at("streaming"), "true"},
 			{at("mcpServers"), "{}"},
 			{at("infiniteSessions", "enabled"), "false"},
+			{at("reasoningSummary"), "missing"}, // no documented flat place
+			{at("verbosity"), "missing"},
 		}
 		defs := got["tools"]
 		if tc.protocol == 4 {
@@ -651,6 +692,9 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 				{at("events", "streaming"), "true"},
 				{at("mcp", "servers"), "{}"},
 				{at("state", "infiniteSessions", "enabled"), "false"},
+				// The API's default: the bridge never returns thinking text.
+				{at("inference", "reasoningSummary"), `"none"`},
+				{at("inference", "verbosity"), `"medium"`},
 			}
 			tools, _ := got["tools"].(map[string]any)
 			defs = tools["definitions"]
@@ -659,7 +703,7 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 				roots = append(roots, k)
 			}
 			slices.Sort(roots)
-			if fmt.Sprint(roots) != "[events interaction mcp model permissions state systemMessage tools]" {
+			if fmt.Sprint(roots) != "[events inference interaction mcp model permissions state systemMessage tools]" {
 				t.Errorf("protocol 4 root = %v", roots)
 			}
 		}
@@ -691,5 +735,66 @@ func TestProtocolsOutsideTheMeasuredRangeAreRefused(t *testing.T) {
 		if _, err := f.drive(t, channelTurn(), nil); failureCode(err) != "chat_tools_unsupported" || f.called("session.create") {
 			t.Errorf("protocol %d: err = %v", p, err)
 		}
+	}
+}
+
+// An output limit becomes the session's max_output_tokens. Protocol 3 has no
+// documented place for it, so there it is refused before any session exists.
+func TestOutputLimitReachesTheSessionOnProtocol4Only(t *testing.T) {
+	turn := channelTurn()
+	turn.MaxOutputTokens = 900
+	f := &fakeCLI{events: []string{`{"type":"assistant.message","data":{"content":"x"}}`, evIdle}}
+	if _, err := f.drive(t, turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	var create struct {
+		Inference struct {
+			Capabilities struct {
+				Limits map[string]int `json:"limits"`
+			} `json:"capabilities"`
+		} `json:"inference"`
+	}
+	if err := json.Unmarshal(f.params["session.create"], &create); err != nil || create.Inference.Capabilities.Limits["max_output_tokens"] != 900 {
+		t.Fatalf("session.create = %s (%v)", f.params["session.create"], err)
+	}
+	if _, set := sessionConfig(channelTurn())["capabilities"]; set {
+		t.Error("no limit asked, yet the session got one")
+	}
+	old := &fakeCLI{protocol: 3, events: f.events}
+	_, err := old.drive(t, turn, nil)
+	var typed *Failure
+	if !errors.As(err, &typed) || typed.Code != "chat_parameter_unsupported" || !typed.BeforeInference || old.called("session.create") {
+		t.Fatalf("protocol 3: %v, session created: %v", err, old.called("session.create"))
+	}
+}
+
+// A schema is the turn's own: it rides session.send. Protocol 3 documents no
+// place for it, so there it is refused before any session exists.
+func TestResponseFormatRidesTheSendOnProtocol4Only(t *testing.T) {
+	turn := channelTurn()
+	turn.ResponseFormat = map[string]any{"type": "json_schema", "jsonSchema": map[string]any{"name": "a", "schema": map[string]any{"type": "object"}}}
+	f := &fakeCLI{events: []string{`{"type":"assistant.message","data":{"content":"{}"}}`, evIdle}}
+	if _, err := f.drive(t, turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	var send struct {
+		ResponseFormat struct {
+			Type       string `json:"type"`
+			JSONSchema struct {
+				Name string `json:"name"`
+			} `json:"jsonSchema"`
+		} `json:"responseFormat"`
+	}
+	if err := json.Unmarshal(f.params["session.send"], &send); err != nil || send.ResponseFormat.Type != "json_schema" || send.ResponseFormat.JSONSchema.Name != "a" {
+		t.Fatalf("session.send = %s (%v)", f.params["session.send"], err)
+	}
+	if strings.Contains(string(f.params["session.create"]), "jsonSchema") {
+		t.Error("the schema is per turn, not part of the session")
+	}
+	old := &fakeCLI{protocol: 3, events: f.events}
+	_, err := old.drive(t, turn, nil)
+	var typed *Failure
+	if !errors.As(err, &typed) || typed.Code != "chat_parameter_unsupported" || !typed.BeforeInference || old.called("session.create") {
+		t.Fatalf("protocol 3: %v, session created: %v", err, old.called("session.create"))
 	}
 }

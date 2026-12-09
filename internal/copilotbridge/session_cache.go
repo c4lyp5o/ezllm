@@ -17,6 +17,7 @@ type completedSession struct {
 	history   []json.RawMessage
 	assistant json.RawMessage
 	usage     Usage
+	imported  bool // the session holds real turns, not a transcript
 }
 
 func (r *Runner) SessionCacheEnabled() bool { return r.WarmPool && r.SessionCache }
@@ -83,7 +84,12 @@ func cacheEligible(turn ChannelTurn) bool {
 	return turn.Model != "" && turn.Model != "auto" && len(turn.cacheHistory) > 0 && len(turn.Attachments) == 0
 }
 func (s *completedSession) continuation(turn ChannelTurn) (string, bool) {
-	if s == nil || !cacheEligible(turn) || s.config != sessionConfigHash(turn) || len(turn.cacheHistory) != len(s.history)+2 {
+	if s == nil || !cacheEligible(turn) {
+		return "", false
+	}
+	// Compared in the session's own form: a native session has no note.
+	turn.imported = s.imported
+	if s.config != sessionConfigHash(turn) || len(turn.cacheHistory) != len(s.history)+2 {
 		return "", false
 	}
 	for i, raw := range s.history {
@@ -103,9 +109,12 @@ func (s *completedSession) continuation(turn ChannelTurn) (string, bool) {
 	}
 	var images []ImageAttachment
 	imageBytes := 0
-	text, err := contentWithImages(user.Content, &images, &imageBytes)
+	text, _, err := contentWithImages(user.Content, &images, &imageBytes)
 	if err != nil || len(images) > 0 {
 		return "", false
+	}
+	if s.imported {
+		return text, true // the next user message, as a native turn sends it
 	}
 	return "User: " + text, true
 }
@@ -118,7 +127,7 @@ func completedFrom(turn ChannelTurn, res Result) *completedSession {
 	if size > maxSessionHistoryBytes || strings.TrimSpace(res.Text) == "" {
 		return nil
 	}
-	return &completedSession{config: sessionConfigHash(turn), history: turn.cacheHistory, assistant: assistant, usage: res.Usage}
+	return &completedSession{config: sessionConfigHash(turn), history: turn.cacheHistory, assistant: assistant, usage: res.Usage, imported: turn.imported}
 }
 
 // Native checkpoints are cumulative within a retained session. Return only the

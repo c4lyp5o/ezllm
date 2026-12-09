@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,31 @@ var LockdownFeatures = []string{
 	"code_mode_host", "workspace_dependencies", "worktrees",
 	"realtime_conversation", "skill_mcp_dependency_install",
 	"tool_call_mcp_elicitation", "in_app_updates",
+	// QuietContext: the collaboration tools (spawn_agent and five more) and
+	// request_user_input, which reached every turn on 0.174.0.
+	"multi_agent_v2", "default_mode_request_user_input",
+}
+
+// QuietContext are config settings every child runs with, so a turn carries
+// what the client sent and nothing a direct API call would not. Measured on
+// 0.174.0 with gpt-6-luna: the system prompt "Be brief." and the message
+// "Reply with exactly: ok" cost 5,164 input tokens, because each turn also
+// carried a skills catalog,
+// multi-agent role instructions, an environment block (the child's scratch
+// directory, shell, date and file-system policy) and request_user_input
+// tools. With these settings and the ParityCatalog the same turn cost 18: the
+// request upstream held the two messages and nothing else.
+// The CLI ignores a setting it does not know, so each name here was checked
+// against its config schema.
+var QuietContext = []string{
+	"agents.enabled=false",
+	"skills.include_instructions=false",
+	"include_environment_context=false",
+	"include_permissions_instructions=false",
+	"include_apps_instructions=false",
+	"include_collaboration_mode_instructions=false",
+	"tools.experimental_request_user_input.enabled=false",
+	"memories.use_memories=false",
 }
 
 // SandboxPolicy is the Codex filesystem policy every child runs with: it may
@@ -47,18 +73,73 @@ const SandboxPolicy = "workspace-write"
 // independently controls which operations are allowed.
 const ApprovalPolicy = "never"
 
-// LockdownArgs is the argv tail for a Codex child. codeMode leaves the
-// code-mode host on: client tools are reachable only through its JavaScript
-// isolate in 0.163.0 (§2.12), so it is on exactly for tool-bearing requests.
-func LockdownArgs(codeMode bool) []string {
-	args := make([]string, 0, 2*len(LockdownFeatures)+4)
+// ToolNamespace is the dynamic-tools namespace the client's tools are
+// declared in. The catalog runs every model code-mode-only, which hides plain
+// function tools inside the JavaScript exec tool; a namespace listed in
+// features.code_mode.direct_only_tool_namespaces stays a direct model tool
+// instead (measured on 0.174.0: calls arrive as call_* ids with namespace
+// "client", not exec-* ids from a script).
+const ToolNamespace = "client"
+
+// ToolOutputTokenLimit replaces the catalog's 10,000-token truncation of each
+// tool result. Codex keeps a result's head and tail and drops the middle
+// without telling the model: measured on 0.174.0, a 1,500-line read with the
+// answer in its middle came back wrong 3 times out of 3, and right with the
+// limit raised. A direct API call never cuts a tool result, and the client
+// sizes its own tool output, so the limit is set past every catalog context
+// window (872k): in effect, off.
+const ToolOutputTokenLimit = 1_000_000
+
+// LockdownArgs is the argv tail for a Codex child. tools marks a
+// tool-bearing request, whose results keep up to ToolOutputTokenLimit tokens.
+// catalog is the ParityCatalog path: with it there is no code mode, and the
+// client's tools are plain functions as in an API call. Without one (no
+// catalog could be written) the catalog's code-mode-only mode stays: the
+// client's namespace is a direct model tool and the code-mode host stays on
+// as the fallback route to it should a CLI ignore the direct-only setting
+// (without either, the model reports it has no tools).
+func LockdownArgs(tools bool, catalog string) []string {
+	codeMode := tools && catalog == ""
+	args := make([]string, 0, 2*len(LockdownFeatures)+2*len(QuietContext)+12)
 	for _, f := range LockdownFeatures {
 		if codeMode && f == "code_mode_host" {
 			continue
 		}
 		args = append(args, "--disable", f)
 	}
-	return append(args, "-c", fmt.Sprintf("approval_policy=%q", ApprovalPolicy), "-c", "tools.web_search=false", "-c", `web_search="disabled"`)
+	args = append(args, "-c", fmt.Sprintf("approval_policy=%q", ApprovalPolicy), "-c", "tools.web_search=false", "-c", `web_search="disabled"`)
+	for _, kv := range QuietContext {
+		args = append(args, "-c", kv)
+	}
+	if catalog != "" {
+		args = append(args, "-c", "model_catalog_json="+strconv.Quote(catalog))
+	}
+	if codeMode {
+		args = append(args, "-c", fmt.Sprintf("features.code_mode.direct_only_tool_namespaces=[%q]", ToolNamespace))
+	}
+	if tools {
+		args = append(args, "-c", fmt.Sprintf("tool_output_token_limit=%d", ToolOutputTokenLimit))
+	}
+	return args
+}
+
+// dynamicTools declares the client's tools. plain (a ParityCatalog turn, no
+// code mode) lists them as the plain functions an API call sends. Otherwise
+// they are one namespace (the app-server's DynamicToolSpec namespace
+// variant) that code mode keeps direct. Either way the model calls them by
+// their own names; item/tool/call reports the tool and any namespace
+// separately.
+func dynamicTools(tools []ToolSpec, plain bool) []map[string]any {
+	specs := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		specs = append(specs, map[string]any{"type": "function", "name": t.Name,
+			"description": t.Description, "inputSchema": t.Parameters})
+	}
+	if plain {
+		return specs
+	}
+	return []map[string]any{{"type": "namespace", "name": ToolNamespace,
+		"description": "Tools of the caller's application. They run on the caller's machine.", "tools": specs}}
 }
 
 // Runner spawns one app-server child per request (claude-bridge's shape): a
@@ -88,7 +169,10 @@ type Runner struct {
 	ForkCache bool
 	// NativeHistory uses the qualified raw-item API to retain conversation roles.
 	NativeHistory bool
-	cache         templateCache
+	// Catalog is the ParityCatalog model turns run with; nil (or one that
+	// cannot be written) keeps the CLI's own catalog and code mode.
+	Catalog *ParityCatalog
+	cache   templateCache
 
 	adm  *bridgeutil.Slots
 	once sync.Once
@@ -192,6 +276,19 @@ type spawnOpts struct {
 	tools        bool
 	experimental bool
 	workRoot     string
+	// effort is the request's reasoning effort, set as the child's
+	// model_reasoning_effort. turn/start's effort alone is not applied:
+	// measured on 0.174.0 with gpt-6-luna, effort "high" on the turn gave 0
+	// reasoning tokens and a wrong answer 3 times out of 3; the same effort as
+	// config gave 57-70 reasoning tokens and the right answer 4 times out of 4.
+	effort string
+	// verbosity is the client's verbosity, set as model_verbosity.
+	verbosity string
+	// serviceTier is the client's service_tier when it names one Codex offers.
+	serviceTier string
+	// catalog is the ParityCatalog path for model turns; "" for control
+	// sessions, which keep the CLI's own catalog so the CLI keeps refreshing it.
+	catalog string
 }
 
 // spawn starts the child and completes the initialize handshake.
@@ -213,7 +310,16 @@ func (r *Runner) spawn(ctx context.Context, opts spawnOpts, onNotify func(string
 		}
 	}
 
-	bin, args := r.Bin, append([]string{"app-server", "--stdio"}, LockdownArgs(opts.tools)...)
+	bin, args := r.Bin, append([]string{"app-server", "--stdio"}, LockdownArgs(opts.tools, opts.catalog)...)
+	if opts.effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(opts.effort))
+	}
+	if opts.verbosity != "" {
+		args = append(args, "-c", "model_verbosity="+strconv.Quote(opts.verbosity))
+	}
+	if opts.serviceTier != "" {
+		args = append(args, "-c", "service_tier="+strconv.Quote(opts.serviceTier))
+	}
 	env := childEnv(home, r.CodexHome)
 	if r.Sandbox != nil {
 		bin, args = r.Sandbox.wrap(bin, args, tmp, r.CodexHome)
@@ -341,7 +447,8 @@ func (r *Runner) Session(ctx context.Context, fn func(ctx context.Context, c *rp
 }
 
 // toolBatchWindow is how long the bridge waits after a tool call for siblings
-// (Promise.all in the model's script) before returning the batch.
+// (parallel calls, or Promise.all in a code-mode script) before returning the
+// batch.
 const toolBatchWindow = 250 * time.Millisecond
 
 // A stalled sink can retain at most one delivery batch plus this pending
@@ -546,8 +653,9 @@ func (t *turnState) onRequest(id json.RawMessage, method string, params json.Raw
 }
 
 // toolArguments renders a call's arguments as the JSON text OpenAI expects.
-// The code-mode script may pass an object or a string (its tool methods take
-// either); a string that already holds JSON passes through.
+// A direct call passes an object; a code-mode script may pass an object or a
+// string (its tool methods take either); a string that already holds JSON
+// passes through.
 func toolArguments(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) == nil && json.Valid([]byte(s)) && strings.HasPrefix(strings.TrimSpace(s), "{") {
@@ -694,7 +802,12 @@ func (r *Runner) runAppServer(ctx context.Context, req Request, sink func(Delta)
 		handler = st.onRequest
 	}
 	lease := r.borrowTemplate(req)
-	opts := spawnOpts{tools: tools, experimental: r.NativeHistory}
+	// Read after the template key, which reads it too: Path never returns ""
+	// once it has written a copy, so a key that disagrees with catalog can
+	// only be the older, non-parity one, which no later request asks for.
+	catalog := r.Catalog.Path()
+	opts := spawnOpts{tools: tools, experimental: r.NativeHistory, effort: req.Effort, verbosity: req.Verbosity,
+		serviceTier: req.ServiceTier, catalog: catalog}
 	if lease != nil {
 		opts.workRoot, opts.experimental = lease.root, true
 		st.threadID = "awaiting-fork" // ignore parent startup notifications
@@ -721,15 +834,10 @@ func (r *Runner) runAppServer(ctx context.Context, req Request, sink func(Delta)
 		"ephemeral":        true,
 		"sandbox":          SandboxPolicy,
 		"approvalPolicy":   ApprovalPolicy,
-		"baseInstructions": req.Instructions,
+		"baseInstructions": req.instructions(catalog != ""),
 	}
 	if tools {
-		specs := make([]map[string]any, 0, len(req.Tools))
-		for _, t := range req.Tools {
-			specs = append(specs, map[string]any{"type": "function", "name": t.Name,
-				"description": t.Description, "inputSchema": t.Parameters})
-		}
-		thread["dynamicTools"] = specs
+		thread["dynamicTools"] = dynamicTools(req.Tools, catalog != "")
 	}
 	var raw json.RawMessage
 	if lease != nil {

@@ -27,13 +27,16 @@ type ImageAttachment struct {
 	DisplayName string `json:"displayName"`
 }
 
-func contentWithImages(raw json.RawMessage, attachments *[]ImageAttachment, total *int) (string, error) {
+// contentWithImages returns the text twice: marked, with a line where each image
+// was, for the flattened transcript; and plain, as written, for a native turn,
+// whose images travel as the message's own attachments.
+func contentWithImages(raw json.RawMessage, attachments *[]ImageAttachment, total *int) (marked, plain string, err error) {
 	if len(raw) == 0 {
-		return "", nil
+		return "", "", nil
 	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
-		return text, nil
+		return text, text, nil
 	}
 	var parts []struct {
 		Type     string `json:"type"`
@@ -44,23 +47,24 @@ func contentWithImages(raw json.RawMessage, attachments *[]ImageAttachment, tota
 		} `json:"image_url"`
 	}
 	if json.Unmarshal(raw, &parts) != nil {
-		return "", fmt.Errorf("message content is neither a string nor a parts array")
+		return "", "", fmt.Errorf("message content is neither a string nor a parts array")
 	}
-	var b strings.Builder
+	var b, written strings.Builder
 	for _, part := range parts {
 		switch part.Type {
 		case "text", "input_text":
 			b.WriteString(part.Text)
+			written.WriteString(part.Text)
 		case "image_url":
 			if len(*attachments) >= maxImages {
-				return "", fmt.Errorf("at most %d image attachments are supported", maxImages)
+				return "", "", fmt.Errorf("at most %d image attachments are supported", maxImages)
 			}
 			if part.ImageURL.Detail != "" && part.ImageURL.Detail != "auto" {
-				return "", fmt.Errorf("image detail must be auto: the CLI controls image processing")
+				return "", "", fmt.Errorf("image detail must be auto: the CLI controls image processing")
 			}
 			mime, data, ok := strings.Cut(part.ImageURL.URL, ",")
 			if !ok {
-				return "", fmt.Errorf("image_url must be an inline base64 PNG or JPEG data URL")
+				return "", "", fmt.Errorf("image_url must be an inline base64 PNG or JPEG data URL")
 			}
 			format := ""
 			switch mime {
@@ -71,37 +75,37 @@ func contentWithImages(raw json.RawMessage, attachments *[]ImageAttachment, tota
 				format = "jpeg"
 				mime = "image/jpeg"
 			default:
-				return "", fmt.Errorf("image_url must be an inline base64 PNG or JPEG data URL; remote URLs and file paths are not supported")
+				return "", "", fmt.Errorf("image_url must be an inline base64 PNG or JPEG data URL; remote URLs and file paths are not supported")
 			}
 			if len(data) > base64.StdEncoding.EncodedLen(maxImageBytes) {
-				return "", fmt.Errorf("image attachment exceeds 4 MiB")
+				return "", "", fmt.Errorf("image attachment exceeds 4 MiB")
 			}
 			decoded, err := base64.StdEncoding.Strict().DecodeString(data)
 			if err != nil || len(decoded) == 0 {
-				return "", fmt.Errorf("image attachment has invalid base64 data")
+				return "", "", fmt.Errorf("image attachment has invalid base64 data")
 			}
 			if len(decoded) > maxImageBytes {
-				return "", fmt.Errorf("image attachment exceeds 4 MiB")
+				return "", "", fmt.Errorf("image attachment exceeds 4 MiB")
 			}
 			if len(decoded) > maxTotalImageBytes-*total {
-				return "", fmt.Errorf("image attachments exceed 8 MiB total")
+				return "", "", fmt.Errorf("image attachments exceed 8 MiB total")
 			}
 			cfg, actual, err := image.DecodeConfig(bytes.NewReader(decoded))
 			if err != nil || actual != format {
-				return "", fmt.Errorf("image bytes do not match a valid PNG or JPEG header")
+				return "", "", fmt.Errorf("image bytes do not match a valid PNG or JPEG header")
 			}
 			if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
-				return "", fmt.Errorf("image attachment exceeds 20 million pixels")
+				return "", "", fmt.Errorf("image attachment exceeds 20 million pixels")
 			}
 			*total += len(decoded)
 			name := fmt.Sprintf("image-%d.%s", len(*attachments)+1, format)
 			*attachments = append(*attachments, ImageAttachment{Type: "blob", Data: base64.StdEncoding.EncodeToString(decoded), MIMEType: mime, DisplayName: name})
 			fmt.Fprintf(&b, "\n[%s attached]\n", name)
 		default:
-			return "", fmt.Errorf("content part %q is not supported by this bridge", part.Type)
+			return "", "", fmt.Errorf("content part %q is not supported by this bridge", part.Type)
 		}
 	}
-	return b.String(), nil
+	return b.String(), written.String(), nil
 }
 
 // validateImages checks the CLI's current advertised limits without inference.

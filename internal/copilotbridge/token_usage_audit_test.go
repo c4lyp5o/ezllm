@@ -123,3 +123,59 @@ func TestWireUsagePreservesNativeCacheWrites(t *testing.T) {
 		t.Fatalf("inclusive input changed: %v", u)
 	}
 }
+
+// CLI 1.0.115 and newer report tokens once per model call and keep only premium
+// requests and AI credits in the checkpoint (shapes measured 2026-12-09).
+const (
+	evCallUsage = `{"type":"assistant.usage","data":{"model":"claude-haiku-5.5","provider":{"id":"copilot","kind":"copilot","label":"GitHub Copilot"},` +
+		`"inputTokens":87,"outputTokens":9,"cacheReadTokens":50,"cacheWriteTokens":30,"reasoningTokens":5,"cost":1.0,"initiator":"user",` +
+		`"copilotUsage":{"tokenDetails":[{"batchSize":1000000,"costPerBatch":100}]}}}`
+	evSlimUsage = `{"type":"session.usage_checkpoint","data":{"totalNanoAiu":770000,"totalPremiumRequests":1,"modelCacheState":[],"promptCacheBreakState":[]}}`
+)
+
+func TestNewerCLIsReportTokensPerModelCall(t *testing.T) {
+	second := `{"type":"assistant.usage","data":{"model":"claude-haiku-5.5","inputTokens":100,"outputTokens":4,"cacheReadTokens":80,"cacheWriteTokens":0,"initiator":"agent"}}`
+	answer := `{"type":"assistant.message","data":{"content":"pong","model":"claude-haiku-5.5"}}`
+	f := &fakeCLI{events: []string{evCallUsage, second, answer, evSlimUsage, evIdle}}
+	res, err := f.drive(t, ChannelTurn{Model: "claude-haiku-5.5", Prompt: "User: ping"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Usage{PromptTokens: 187, CompletionTokens: 13, CachedRead: 130, CachedWrite: 30, ReasoningTokens: 5, PremiumRequests: 1, NanoAIU: 770000, Model: "claude-haiku-5.5"}
+	if res.Usage != want {
+		t.Fatalf("usage = %+v, want %+v", res.Usage, want)
+	}
+}
+
+// CLI 1.0.114 sends both: its checkpoint already holds the turn's tokens.
+func TestACheckpointWithTokensWinsOverPerCallCounts(t *testing.T) {
+	f := &fakeCLI{events: []string{evCallUsage, `{"type":"assistant.message","data":{"content":"ok"}}`, evUsage, evIdle}}
+	res, err := f.drive(t, ChannelTurn{Model: "gpt-6-luna", Prompt: "User: hi"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Usage.PromptTokens != 100 || res.Usage.CompletionTokens != 5 || res.Usage.CachedWrite != 90 || res.Usage.ReasoningTokens != 0 {
+		t.Fatalf("usage counted twice or from the wrong event: %+v", res.Usage)
+	}
+}
+
+// A tool batch stops the turn: the call's tokens arrive before the batch (or,
+// at worst, while the bridge drains), the checkpoint after the stop.
+func TestAToolBatchKeepsItsCallTokens(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		events, aborted []string
+	}{
+		{"usage before the batch", []string{evCallUsage, evBatch}, []string{evSlimUsage, evIdle}},
+		{"usage while draining", []string{evBatch}, []string{evCallUsage, evSlimUsage, evIdle}},
+	} {
+		f := &fakeCLI{events: tc.events, aborted: tc.aborted}
+		res, err := f.drive(t, channelTurn(), nil)
+		if err != nil || len(res.ToolCalls) != 2 {
+			t.Fatalf("%s: res = %+v, err = %v", tc.name, res, err)
+		}
+		if res.Usage.PromptTokens != 87 || res.Usage.CompletionTokens != 9 || res.Usage.PremiumRequests != 1 || res.Usage.NanoAIU != 770000 {
+			t.Fatalf("%s: usage = %+v", tc.name, res.Usage)
+		}
+	}
+}

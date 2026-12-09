@@ -325,3 +325,143 @@ func TestExtraBodyKeepsToolMarkerWithinBudget(t *testing.T) {
 		t.Errorf("two markers fit the budget and must both survive: %s", b)
 	}
 }
+
+// thinking and output_config reach upstream as the client sent them, and the
+// CLI is told the client's effort, or to send none so the API default applies.
+func TestThinkingAndEffortReachUpstream(t *testing.T) {
+	req, err := ParseRequest([]byte(`{"model":"claude-haiku-5-5","max_tokens":64,` +
+		`"thinking":{"type":"adaptive","display":"summarized"},"output_config":{"effort":"max"},` +
+		`"messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["thinking"]) != `{"type":"adaptive","display":"summarized"}` || string(got["output_config"]) != `{"effort":"max"}` {
+		t.Fatalf("extra body thinking=%s output_config=%s", got["thinking"], got["output_config"])
+	}
+	envOf := func(effort string) map[string]string {
+		m := map[string]string{}
+		for _, kv := range (&Runner{ConfigDir: "/claude-sub"}).childEnv("/tmp/run", 0, effort) {
+			k, v, _ := strings.Cut(kv, "=")
+			m[k] = v
+		}
+		return m
+	}
+	if env := envOf(req.Effort()); env["CLAUDE_CODE_EFFORT_LEVEL"] != "max" || env["CLAUDE_CODE_ALWAYS_ENABLE_EFFORT"] != "1" {
+		t.Fatalf("effort max: env %v", env)
+	}
+	if env := envOf(""); env["CLAUDE_CODE_EFFORT_LEVEL"] != "unset" {
+		t.Fatalf("no effort: CLAUDE_CODE_EFFORT_LEVEL=%q, want unset (the API default)", env["CLAUDE_CODE_EFFORT_LEVEL"])
+	}
+	if (Request{OutputConfig: json.RawMessage(`{"effort":"loud"}`)}).Effort() != "" {
+		t.Fatal("an effort the API does not define reached the CLI environment")
+	}
+}
+
+// What the client leaves out reaches upstream as the API's default, never as
+// Claude Code's own: adaptive thinking on Claude 5, none on earlier models,
+// and no context edits (the CLI's clear_thinking edit failed every request
+// with thinking disabled). The client's own settings pass unchanged.
+func TestExtraBodySendsTheAPIDefaultsForWhatTheClientLeftOut(t *testing.T) {
+	fields := func(raw string) map[string]json.RawMessage {
+		t.Helper()
+		req, err := ParseRequest([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for model, want := range map[string]string{
+		"claude-haiku-5-5":           `{"type":"adaptive"}`,
+		"claude-opus-5-5[1m]":        `{"type":"adaptive"}`,
+		"opus":                       `{"type":"adaptive"}`,
+		"claude-opus-4-8":            `{"type":"disabled"}`,
+		"claude-haiku-4-5":           `{"type":"disabled"}`,
+		"claude-sonnet-4-5-20250929": `{"type":"disabled"}`,
+		"claude-3-7-sonnet-20250219": `{"type":"disabled"}`,
+	} {
+		got := fields(`{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+		if string(got["thinking"]) != want {
+			t.Errorf("%s: thinking = %s, want %s", model, got["thinking"], want)
+		}
+		if string(got["context_management"]) != `{"edits":[]}` {
+			t.Errorf("%s: context_management = %s, want an empty edit list", model, got["context_management"])
+		}
+	}
+	got := fields(`{"model":"claude-haiku-5-5","max_tokens":16,"thinking":{"type":"disabled"},` +
+		`"context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]},"messages":[{"role":"user","content":"hi"}]}`)
+	if string(got["thinking"]) != `{"type":"disabled"}` || string(got["context_management"]) != `{"edits":[{"type":"clear_tool_uses_20250919"}]}` {
+		t.Errorf("client settings changed: thinking=%s context_management=%s", got["thinking"], got["context_management"])
+	}
+}
+
+// The upstream model is an API model id: the CLI's [1m] suffix is not part of
+// one, and a bare alias is left out so the CLI's resolved model stands.
+func TestExtraBodyModelIsAnAPIModelID(t *testing.T) {
+	for model, want := range map[string]string{
+		"claude-haiku-5-5[1m]": "claude-haiku-5-5",
+		"claude-opus-5-5[1M]":  "claude-opus-5-5",
+		"claude-opus-4-8":      "claude-opus-4-8",
+		"haiku":                "",
+		"opus[1m]":             "",
+	} {
+		req, err := ParseRequest([]byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+			t.Fatal(err)
+		}
+		sent, has := got["model"]
+		if want == "" && has {
+			t.Errorf("%s: model %v sent upstream; a bare alias is the CLI's to resolve", model, sent)
+		}
+		if want != "" && sent != want {
+			t.Errorf("%s: model = %v, want %s", model, sent, want)
+		}
+	}
+}
+
+// Automatic caching passes through and takes one of the client's two
+// breakpoint slots, so the request stays within upstream's four.
+func TestExtraBodyPassesAutomaticCaching(t *testing.T) {
+	mark := `,"cache_control":{"type":"ephemeral"}`
+	req, err := ParseRequest([]byte(`{"model":"claude-haiku-5-5","cache_control":{"type":"ephemeral","ttl":"1h"},"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"u0"` + mark + `}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"a0"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"u1"` + mark + `}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CacheControl json.RawMessage `json:"cache_control"`
+		Messages     []struct {
+			Content []map[string]any `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.CacheControl) != `{"type":"ephemeral","ttl":"1h"}` {
+		t.Errorf("top-level cache_control = %s, want the client's", got.CacheControl)
+	}
+	var kept []string
+	for _, m := range got.Messages {
+		for _, b := range m.Content {
+			if b["cache_control"] != nil {
+				kept = append(kept, b["text"].(string))
+			}
+		}
+	}
+	if strings.Join(kept, ",") != "u1" {
+		t.Errorf("block markers kept on %v, want u1 only (automatic caching takes the other slot)", kept)
+	}
+}

@@ -180,7 +180,7 @@ func TestChildEnvIsAnAllowlist(t *testing.T) {
 	}
 	r := &Runner{ConfigDir: "/claude-sub"}
 	got := map[string]string{}
-	for _, kv := range r.childEnv("/tmp/run", 0) {
+	for _, kv := range r.childEnv("/tmp/run", 0, "") {
 		k, v, _ := strings.Cut(kv, "=")
 		got[k] = v
 	}

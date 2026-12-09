@@ -3,18 +3,24 @@ package agybridge
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // Request is one OpenAI Chat Completions call, reduced to what one headless
-// `agy -p` turn takes: a single prompt. agy has no system-prompt flag and no
-// history replay, so system text and prior turns travel inside the prompt as a
-// deterministic transcript (docs/design/antigravity-subscription-design.md §3).
+// `agy -p` turn takes: system text and a single prompt. The system text is the
+// bridge agent's body, which the CLI sends as the model's system instructions
+// (writeAgent). agy has no history replay, so prior turns travel inside the
+// prompt as a deterministic transcript (docs/design/antigravity-subscription-design.md §3).
 type Request struct {
-	Model             string
-	Stream            bool
-	IncludeUsage      bool
-	Prompt            string
+	Model        string
+	Stream       bool
+	IncludeUsage bool
+	System       string
+	Prompt       string
+	// Effort is the client's reasoning_effort; the server turns it into the
+	// model of that level (effortModel).
+	Effort            string
 	Adapter           *toolAdapter
 	cacheWork         string
 	cacheConversation string
@@ -28,9 +34,11 @@ type Unsupported struct {
 
 func (u Unsupported) Error() string { return "agy-bridge: " + u.Msg }
 
-// reasoning_effort is deliberately not read. Every model the CLI lists fixes its
-// own level (…-low, …-high, or none), and the CLI refuses the turn when --effort
-// names another one (measured, 1.5.13 and 1.5.16), so the chosen model decides.
+// reasoning_effort is never passed as --effort: every model the CLI lists fixes
+// its own level (…-low, …-high, or none), and the CLI refuses the turn when
+// --effort names another one (measured, 1.5.13 and 1.5.16). The server instead
+// picks the listed model of that level (effortModel), as the CLI docs offer:
+// "--model gemini-4-neon-xhigh or --effort xhigh".
 type chatRequest struct {
 	Model          string          `json:"model"`
 	Messages       []chatMessage   `json:"messages"`
@@ -44,6 +52,46 @@ type chatRequest struct {
 	ResponseFormat *struct {
 		Type string `json:"type"`
 	} `json:"response_format"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Reasoning       *struct {
+		Effort string `json:"effort"`
+	} `json:"reasoning"`
+}
+
+// effortLevels are the CLI's levels, lowest first (agy --effort).
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// effortModel is the listed model of the client's effort level: the requested
+// model with its level suffix replaced (gemini-4-hydrogen-medium at high is
+// gemini-4-hydrogen-high), or the highest listed level below it. minimal and
+// none are low. A model with no listed levels, or an unknown effort, is kept:
+// that model decides, as before.
+func effortModel(model, effort string, models []Model) string {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "minimal" || effort == "none" {
+		effort = "low"
+	}
+	at := slices.Index(effortLevels, effort)
+	if at < 0 {
+		return model
+	}
+	base := model
+	for _, l := range effortLevels {
+		if strings.HasSuffix(model, "-"+l) {
+			base = strings.TrimSuffix(model, "-"+l)
+			break
+		}
+	}
+	listed := map[string]bool{}
+	for _, m := range models {
+		listed[m.ID] = true
+	}
+	for ; at >= 0; at-- {
+		if c := base + "-" + effortLevels[at]; listed[c] {
+			return c
+		}
+	}
+	return model
 }
 
 type streamOptions struct {
@@ -61,6 +109,15 @@ type chatMessage struct {
 type contentPart struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+}
+
+// effort is the client's reasoning effort: reasoning_effort, or the
+// Responses-style reasoning object some chat clients send.
+func (cr chatRequest) effort() string {
+	if cr.ReasoningEffort == "" && cr.Reasoning != nil {
+		return cr.Reasoning.Effort
+	}
+	return cr.ReasoningEffort
 }
 
 func present(raw json.RawMessage) bool {
@@ -97,7 +154,7 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
 	}
 
-	req := Request{Model: cr.Model, Stream: cr.Stream}
+	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: cr.effort()}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage
 	}
@@ -136,32 +193,25 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 			return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("response_format type %q is not supported", rf.Type)}
 		}
 	}
-	req.Prompt = buildPrompt(system, turns)
+	req.System = strings.TrimSpace(strings.Join(system, "\n\n"))
+	req.Prompt = buildPrompt(turns)
 	return req, nil
 }
 
-// buildPrompt renders instructions and turns as one prompt. A lone user
-// message with no instructions passes through unchanged; otherwise the framing
-// is deterministic so the same history yields the same prefix (prompt caching
-// is prefix-based).
-func buildPrompt(system []string, turns []chatMessage) string {
+// buildPrompt renders the turns as one prompt. A lone user message passes
+// through unchanged; otherwise the framing is deterministic so the same
+// history yields the same prefix (prompt caching is prefix-based).
+func buildPrompt(turns []chatMessage) string {
 	latest := rawText(turns[len(turns)-1].Content)
-	if len(system) == 0 && len(turns) == 1 {
+	if len(turns) == 1 {
 		return latest
 	}
 	var b strings.Builder
-	if len(system) > 0 {
-		b.WriteString("<instructions>\n")
-		b.WriteString(strings.TrimSpace(strings.Join(system, "\n\n")))
-		b.WriteString("\n</instructions>\n\n")
+	b.WriteString("Earlier turns of this conversation, oldest first:\n\n")
+	for _, m := range turns[:len(turns)-1] {
+		fmt.Fprintf(&b, "<turn role=%q>\n%s\n</turn>\n", m.Role, strings.TrimSpace(rawText(m.Content)))
 	}
-	if history := turns[:len(turns)-1]; len(history) > 0 {
-		b.WriteString("Earlier turns of this conversation, oldest first:\n\n")
-		for _, m := range history {
-			fmt.Fprintf(&b, "<turn role=%q>\n%s\n</turn>\n", m.Role, strings.TrimSpace(rawText(m.Content)))
-		}
-		b.WriteString("\nReply to the latest user message:\n\n")
-	}
+	b.WriteString("\nReply to the latest user message:\n\n")
 	b.WriteString(latest)
 	return b.String()
 }

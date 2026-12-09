@@ -67,7 +67,7 @@ func fakeAppServer(home string) {
 	}
 	toolCall := func(srvID, callID, city string) {
 		send(map[string]any{"jsonrpc": "2.0", "id": srvID, "method": "item/tool/call", "params": map[string]any{
-			"threadId": "thr-1", "turnId": "turn-1", "callId": callID, "tool": "get_weather", "arguments": map[string]any{"city": city}}})
+			"threadId": "thr-1", "turnId": "turn-1", "callId": callID, "namespace": "client", "tool": "get_weather", "arguments": map[string]any{"city": city}}})
 	}
 	finishWith := func(text string) {
 		notify("item/agentMessage/delta", map[string]any{"itemId": "m2", "delta": text, "threadId": "thr-1", "turnId": "turn-1"})

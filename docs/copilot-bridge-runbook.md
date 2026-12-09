@@ -63,9 +63,8 @@ request time:
   for plain chat. `/status` `channel` says which applies.
 - **Client tools are native.** The model calls the caller's tools,
   the bridge returns the batch as `tool_calls` (`finish_reason: "tool_calls"`) and
-  stops the turn, and the caller's next request replays the results as text in a
-  fresh session. Each step of a tool loop is therefore one premium request.
-  Consequences:
+  stops the turn, and the caller's next request carries the results into a fresh
+  session (see the history bullet below). Consequences:
   - Only the caller's tools are visible. The CLI's shell and file tools are not,
     so nothing runs on the ezllm host, and a caller's tool named `bash` goes to the caller.
   - `tool_choice` none is a plain turn with no tools visible. Named and
@@ -83,17 +82,63 @@ request time:
     request-shape change to re-measure, not only a number: see `channelProtocolVersion`
     and `nestSessionConfig` (`internal/copilotbridge/channel.go`) and the SDK's
     [breaking changes](https://github.com/microsoft/copilot-sdk/blob/main/docs/v2-breaking-changes.md).
-- Output token limits are refused so another hop can enforce them. No
-  `response_format`, `n>1`, logprobs, or `reasoning_effort` mapping.
-- History is FLATTENED into one prompt. The caller's system text replaces the
-  CLI's system message (on the `-p` fallback it is flattened too, behind the CLI's
-  own scaffolding).
+- `reasoning_effort` (or `reasoning.effort`) is the session's
+  `inference.reasoningEffort`, and `--reasoning-effort` on the `-p` fallback. The model
+  decides which levels it takes; an unknown word is a 400. Measured on CLI 1.0.121 with
+  `claude-haiku-5.5`: `low` answered with 0 reasoning tokens, `xhigh` with 190.
+  Without one, the Claude models get their API default (`apiDefaultEffort`): `medium`
+  on Claude Opus 5.5 and Claude Haiku 5.5, `high` on Claude Sonnet 5.5. The CLI would
+  send `medium` to every model. Other models get the CLI's default.
+  `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
+- `verbosity` (`low`, `medium` or `high`) is the session's `inference.verbosity`; any
+  other value is a 400. Without one, the session asks for `medium`, the API's default:
+  the CLI would send GPT and MAI models `low`. Claude and Gemini models take no
+  verbosity, so nothing changes for them. In a local mock the setting reached the
+  request on every CLI from 1.0.113 to 1.0.123. Live on 1.0.123, `low` to `high` took
+  `gpt-6.1-terra` from 93 to 237 output tokens and `mai-code-2` from 174 to 295, and
+  left `gemini-4-hydrogen` unchanged. Protocol 3 has no place for it and the `-p`
+  fallback no flag, so there the CLI's default applies.
+- No thinking summaries. The CLI asks for summarized thinking by default (Claude's
+  `display: "summarized"`), which the bridge never returns. The session's
+  `inference.reasoningSummary` is `none`, the API's default (protocol 4).
+- `max_completion_tokens` (or `max_tokens`) caps the reply on Claude models. It is the
+  session's `inference.capabilities.limits.max_output_tokens`, which the CLI sends
+  upstream as `max_tokens` (otherwise the model's 128000). **On GPT, MAI and Gemini
+  models it changes nothing:** the CLI sends them no output limit, so a reply is never
+  cut to fit. Asked for the numbers 1 to 60 with a limit of 20, `gpt-6.1-terra`,
+  `mai-code-2` and `gemini-4-hydrogen` each wrote all 60 (live, CLI 1.0.123). A limited
+  request never falls back to `-p`, which cannot cap a reply, and a protocol 3 channel
+  answers 400 `chat_parameter_unsupported` so the router takes it elsewhere.
+- `response_format` `json_schema` holds the reply to the schema. It is the turn's
+  `responseFormat` on `session.send` (Claude's `output_config.format`), with `strict`
+  as sent. Like a limit, it needs protocol 4 and never falls back to `-p`. The SDK has
+  no `json_object`, so that is refused, and so are `n>1` and logprobs. **Gemini models
+  ignore the schema:** they answered in free text, strict or not (measured live on CLI
+  1.0.123 with `gemini-4-hydrogen`). So a schema request for a Gemini model, or for
+  `auto`, which may pick one, is refused with 400 `chat_parameter_unsupported`, and
+  the router takes it elsewhere.
+- **History is native on CLI 1.0.116 and newer.** Earlier turns are imported into the
+  session (`session.history.importConversation`) as real user, assistant, tool-call
+  and tool-result messages, and the last user message is sent as written. The caller's
+  system text replaces the CLI's system message, with nothing added. A request that
+  ends with tool results runs the model over the imported history, as the CLI's own
+  loop does after a tool, and goes upstream as `x-initiator: agent` (see Cost to
+  expect). A lone user message is native on any CLI. On an older CLI, and for a history the import cannot carry exactly (tool
+  history without declared tools, an unanswered call, an empty message, a trailing
+  assistant message, images before the last message), the history is flattened into
+  one transcript with a short note on how to read it. A refused import falls back the
+  same way, at no cost. `runtime.stage_timings` in `/status` counts `history_import`
+  and `history_import_refused`. On the `-p` fallback the system text is flattened too,
+  behind the CLI's own scaffolding.
 
 ## Cost to expect
 
 Measured 2026-11-05, CLI 1.0.105: **1 premium request per turn**, so one per step
-of a tool loop. On AI-credit plans the charge follows tokens and the model, and
-`copilot_nano_aiu` in `raw_usage` is that charge in billionths of a credit.
+of a tool loop. On CLI 1.0.116 and newer, a request that ends with tool results is
+agent-initiated, and the CLI counts it as no premium request (measured 2026-12-09,
+CLI 1.0.123). On AI-credit plans the charge follows tokens and the model, so every
+step still costs credits, and `copilot_nano_aiu` in `raw_usage` is that charge in
+billionths of a credit.
 
 | Turn (no cache) | Prompt tokens | AI credits |
 |---|---|---|
@@ -110,12 +155,17 @@ model.
 
 ## Accounting
 
-Usage comes from the CLI's own `session.usage_checkpoint`:
+Usage comes from the CLI's own events. CLI 1.0.114 sends the session's running token
+totals in `session.usage_checkpoint`. From CLI 1.0.115 the checkpoint holds only
+premium requests and AI credits, and tokens come once per model call in
+`assistant.usage`, which the bridge adds up (measured 2026-12-09). Either way
 `prompt_tokens` is INCLUSIVE (`input` + `cache_read` + `cache_write`), the cached
 slice rides `prompt_tokens_details.cached_tokens`, and the ledger derives the
 cold part. Verified end-to-end: bridge reported 13,971 inclusive with 9,420
 cached; the ledger row stored `tokens_in 4,551` + `tokens_cached_read 9,420`.
-A turn with no usage block stores ZEROS — "unknown", never estimated.
+A turn with no usage block stores ZEROS — "unknown", never estimated. The `-p`
+fallback never prints `assistant.usage`, so on a newer CLI a `-p` turn reports premium
+requests and AI credits but no tokens.
 `raw_usage` also carries `copilot_premium_requests` and `copilot_nano_aiu`, the turn's
 AI-credit charge in billionths of a credit.
 
@@ -137,7 +187,9 @@ is free:
 ezllm bridge-check copilot --bin ~/.local/share/copilot-bridge/current/copilot --home ~/.copilot-sub --json
 ```
 
-The live check, which the updater needs before it switches, spends two premium requests:
+The live check, which the updater needs before it switches, spends three premium
+requests with the session cache on (the default) and two with it off. A CLI older than
+1.0.116 adds one, because it sends tool results as a user turn:
 
 ```sh
 ezllm bridge-check copilot --bin ~/.local/share/copilot-bridge/current/copilot --home ~/.copilot-sub --live --json
@@ -150,9 +202,12 @@ Two tiers, like the other bridges:
   a `session.create`. That last part is the point of the check: `--headless` is
   not in `copilot --help`, so a release can move it without any version number
   moving.
-- **`--live` (two premium requests):** **proves the login**, then drives a plain
-  turn and a client-tool batch plus the replay turn after it. The text is judged,
-  never printed.
+- **`--live`:** **proves the login**, then drives a plain turn (with the session
+  cache on, a plain turn and its continuation in the same session) and a client-tool
+  batch, then the request a client sends next: the calls and their results. Its
+  answer must use the results, and a CLI that refuses the imported history fails.
+  Each plain turn must report input and output tokens; AI credits alone fail. The
+  text is judged, never printed.
 
 **The static tier cannot prove a login, and says so.** Measured 2026-11-06: an
 empty `EZLLM_COPILOT_HOME` still passes `session.create`, because the CLI only
@@ -168,21 +223,26 @@ environment (`env -i`, no session stores) the same call answers
 **Managed updates.** The [updater](bridge-update-runbook.md) supports Copilot and is
 off for it by default; set `bridges.copilot.enabled` to turn it on. The live gate honors warm-pool mode and closes its workers when finished.
 
-**Version-sensitive:** a release that renames `session.usage_checkpoint` records
-usage as unknown (zeros). Parser fixtures in `internal/copilotbridge/bridge_test.go`
-(`-p`) and `channel_test.go` (the channel, numbers written as `1.0`) are the
-tripwire — if they pass and a live turn reports zeros, the event names moved.
+**Version-sensitive:** a release that renames `session.usage_checkpoint` or
+`assistant.usage`, or moves their fields, records usage as unknown (zeros). Parser
+fixtures in `internal/copilotbridge/bridge_test.go` (`-p`), `channel_test.go` (the
+channel, numbers written as `1.0`) and `token_usage_audit_test.go` (the per-call shape)
+are the tripwire — if they pass and a live turn reports zeros, the events moved.
 
 ## Known gaps
 
 - `--headless` is not listed in `copilot --help`; it is what the bundled SDK runs.
   A CLI update could change it, which is why every tool turn checks the protocol
   version and falls back to the refusal above.
-- A tool loop costs one premium request per step. Keeping the session open between
-  HTTP requests would make it one per loop, but measured only ~20% cheaper in AI
+- On a CLI older than 1.0.116, a tool loop costs one premium request per step.
+  Keeping the session open between HTTP requests measured only ~20% cheaper in AI
   credits and is not built (design §10 addendum).
-- Only OpenAI-family models were driven through the channel live. A model the
-  login lacks is refused at session creation at no cost.
+- The channel's settings were checked live on four models: `claude-haiku-5.5`,
+  `gpt-6.1-terra`, `mai-code-2` and `gemini-4-hydrogen` (`bridge-check copilot --live`
+  passes on CLI 1.0.123 with each). Other models are taken to behave like the one of
+  their family. A model the login lacks is refused at session creation at no cost.
+- The CLI puts its date and time (`<current_datetime>…`) before every user message it
+  sends, which a direct API call would not carry.
 - No quota panel reading: the CLI does not expose the plan's premium-request
   balance headlessly, so the dashboard shows the bridge's last usage, not live
   remaining quota.

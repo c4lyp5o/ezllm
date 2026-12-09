@@ -38,7 +38,7 @@ func nextCacheBody(t *testing.T, assistant map[string]any, last ...map[string]an
 }
 func cacheStream(t *testing.T, id, payload string, usage Usage) string {
 	t.Helper()
-	init := `{"event":"init","init":{"permission_mode":"request-review"}}`
+	init := `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`
 	var structured any
 	if err := json.Unmarshal([]byte(payload), &structured); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestConversationCacheNeverRepairsFailedResume(t *testing.T) {
 			case "invalid-envelope":
 				bad = cacheStream(t, testConversationID, `{"content":null,"tool_calls":[]}`, Usage{InputTokens: 20156, OutputTokens: 38, CacheRead: 15697, TotalTokens: 20194})
 			case "native-tool":
-				bad = `{"event":"init","init":{"permission_mode":"request-review"}}` + "\n" + `{"event":"step_update","step_update":{"step_type":"tool","tool_name":"write_to_file"}}` + "\n"
+				bad = `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}` + "\n" + `{"event":"step_update","step_update":{"step_type":"tool","tool_name":"write_to_file"}}` + "\n"
 			}
 			os.WriteFile(dir+"/second.out", []byte(bad), 0600)
 			next := cacheReq(t, nextCacheBody(t, map[string]any{"role": "assistant", "content": "pong"}, map[string]any{"role": "user", "content": "next"}))

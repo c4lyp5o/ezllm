@@ -402,3 +402,31 @@ func TestMessagesThinkingReachesChatResponse(t *testing.T) {
 		t.Errorf("responses = %s", resp)
 	}
 }
+
+// A chat client's reasoning_effort reaches a Claude model as
+// output_config.effort, mapped onto the levels that model takes; models
+// without an effort parameter get none.
+func TestMessagesEffortFollowsTheModel(t *testing.T) {
+	for _, tc := range []struct{ effort, model, want string }{
+		{"high", "claude-sonnet-5-5", "high"},
+		{"xhigh", "anthropic/claude-opus-5.5", "xhigh"},
+		{"max", "claude-haiku-5-5", "max"},
+		{"minimal", "claude-opus-5-5", "low"},
+		{"none", "claude-fable-5-2", "low"},
+		{"xhigh", "claude-sonnet-4-6", "high"},
+		{"max", "claude-opus-4-5-20251101", "high"},
+		{"medium", "claude-haiku-4-5", ""},
+		{"high", "glm-5", ""},
+		{"loud", "claude-opus-5-5", ""},
+	} {
+		body := `{"model":"m","reasoning_effort":"` + tc.effort + `","messages":[{"role":"user","content":"x"}]}`
+		oc, _ := messagesFor(t, body, tc.model)["output_config"].(map[string]any)
+		got, _ := oc["effort"].(string)
+		if got != tc.want {
+			t.Errorf("%s at %s: output_config.effort = %q, want %q", tc.model, tc.effort, got, tc.want)
+		}
+	}
+	if oc := messagesFor(t, `{"model":"m","messages":[{"role":"user","content":"x"}]}`, "claude-opus-5-5")["output_config"]; oc != nil {
+		t.Errorf("no effort asked: output_config = %v, want none (the model's default)", oc)
+	}
+}

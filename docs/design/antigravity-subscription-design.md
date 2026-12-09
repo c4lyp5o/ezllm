@@ -163,3 +163,47 @@ still exiting the CLI after every request. Only bounded metadata and a private
 workspace remain idle. The native input/cache mapping is also corrected. See
 [the conversation-cache design](agy-conversation-cache-design.md) for the native
 and HTTP evidence, counter semantics, lifecycle bounds and qualification.
+
+## Tool-less agent — 2026-12-09
+
+Measured on CLI 1.5.26. Decision 6 assumed nothing switches the agent's tools
+off. A custom agent does: `--agent NAME` loads `.agents/agents/NAME.md` from the
+workspace, and its `tools` list is all the native tools the model sees. The
+bridge writes one per turn, `ezllm-bridge`, with an empty list and an empty
+body. A `--json-schema` turn lists `finish`, because the CLI returns the
+structured output through that tool; without it the CLI nags the model three
+times and returns no output.
+
+| probe | default agent | `ezllm-bridge` |
+| --- | --- | --- |
+| "Say ok." on `gemini-4-hydrogen-low` (live) | 9,901 input tokens | 2,528 input tokens |
+| tools offered (capture) | 15, with 25,779 characters of schema | `manage_task`; `finish` on schema turns |
+| system prompt (capture) | 14,261 characters | 6,675 characters |
+| `read_file` on a file in the workspace's parent directory | ran unasked | refused: unknown tool |
+| `search_web` | ran unasked, with an extra grounded model call | refused: unknown tool |
+| `run_command` | denied; the turn ended with no reply | refused: unknown tool |
+| `--json-schema` (live) | structured output | structured output |
+
+The captures are what the CLI sent to a local stand-in for the Gemini API
+(`GEMINI_API_KEY` mode, TLS intercepted on loopback); the live rows used the
+subscription login. In production the workspace's parent is `/tmp`, which the
+other bridges share. `manage_task` only lists or stops background tasks, and no
+tool can start one.
+
+A missing agent file fails the turn before any model call (`unknown agent`), and
+the bridge kills a turn whose `init` names another agent.
+
+The agent's body is the caller's system text, which the CLI sends inside
+`<System Prompt>` tags at the top of the system instructions. With no system text
+the body is empty and the CLI adds no such block. The CLI rewrites the body in
+one way: every line that starts with `# ` (after trimming) becomes an XML
+section, even inside a code fence, and a section with no text disappears. A tab,
+a no-break space or a zero-width space after the `#` stops this, so the bridge
+puts a no-break space there. The CLI trims the body; HTML comments, `{{...}}`,
+`$VAR`, `@path` and CRLF arrive as written, and so did a 414k-character body. A
+`---` block at the start of the body stays text and adds no tools. Live, a
+system prompt with a `# Rules` heading that said to answer "pong" made
+`gemini-4-hydrogen-low` answer "pong" (2,476 input tokens). Two fresh requests
+with the same ~9k-token system prompt read nothing from cache (11,470 and 11,474
+input tokens): on this path a prompt is cached only within a resumed
+conversation.

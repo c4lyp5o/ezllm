@@ -117,7 +117,9 @@ func startCodexBridge(ctx context.Context, log *slog.Logger, report bridgeReport
 	tools := decideCodexTools(helper, resolved)
 	qualified := releaseState(bin, pre.Version, codexbridge.QualifiedVersion)
 
+	catalog := codexbridge.NewParityCatalog(home, printfLogger(log))
 	runner := &codexbridge.Runner{
+		Catalog:       catalog,
 		ForkCache:     cache,
 		NativeHistory: pre.NativeHistory,
 		Bin:           resolved,
@@ -152,6 +154,7 @@ func startCodexBridge(ctx context.Context, log *slog.Logger, report bridgeReport
 			"client_tools":    tools.status,
 			"cache_selection": pre.Cache,
 			"native_history":  pre.NativeHistory,
+			"parity_catalog":  catalog.Path() != "",
 			"approval_policy": codexbridge.ApprovalPolicy,
 			"sandbox":         codexbridge.SandboxPolicy,
 		},
@@ -166,7 +169,7 @@ func startCodexBridge(ctx context.Context, log *slog.Logger, report bridgeReport
 			"missing", strings.Join(pre.MissingRPCs, ","))
 	}
 	log.Info("codex bridge listening", "addr", addr, "cli", pre.Version, "release", qualified, "login", pre.Login,
-		"channel", pre.Channel, "landlock", tools.landlock, "client_tools", tools.status)
+		"channel", pre.Channel, "landlock", tools.landlock, "client_tools", tools.status, "parity_catalog", catalog.Path() != "")
 	httpSrv, err := serveBridge(log, "codex", addr, srv.Handler())
 	if err != nil {
 		runner.Shutdown()

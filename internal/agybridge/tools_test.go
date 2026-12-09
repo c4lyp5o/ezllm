@@ -18,6 +18,30 @@ const lookupTools = `"tools":[{"type":"function","function":{"name":"lookup","de
 const lookupRequest = `{"model":"gemini-3.8-flash-low",` + lookupTools + `,"messages":[{"role":"user","content":"look up x"}]}`
 const lookupEnvelope = `{"content":null,"tool_calls":[{"name":"lookup","arguments":{"key":"x"}}]}`
 
+// Leading system messages are the system prompt; a later one stays in the
+// transcript, in place. Different system text never shares a cached
+// conversation.
+func TestCallerToolsSystemPrompt(t *testing.T) {
+	body := strings.Replace(lookupRequest, `"messages":[`, `"messages":[{"role":"system","content":"Be terse."},{"role":"developer","content":"Use tools."},`, 1)
+	body = strings.Replace(body, `"content":"look up x"}]`, `"content":"look up x"},{"role":"assistant","content":"ok"},{"role":"system","content":"Mid-way note."},{"role":"user","content":"again"}]`, 1)
+	req, err := parseRequest([]byte(body), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := req.Prompt[strings.Index(req.Prompt, transcriptMarker):]
+	if req.System != "Be terse.\n\nUse tools." || strings.Contains(transcript, "Be terse.") || strings.Contains(transcript, "Use tools.") || !strings.Contains(transcript, `{"content":"Mid-way note.","role":"system"}`) {
+		t.Fatalf("system %q transcript %s", req.System, transcript)
+	}
+	other, err := parseRequest([]byte(strings.Replace(body, "Be terse.", "Be verbose.", 1)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := cacheState(req), cacheState(other)
+	if a == nil || b == nil || a.key == b.key || len(a.history) != len(b.history) {
+		t.Fatal("system text does not split the conversation cache")
+	}
+}
+
 func TestCallerToolsAdapterAndTranscript(t *testing.T) {
 	if _, err := parseRequest([]byte(lookupRequest), false); err == nil {
 		t.Fatal("tool-less surface accepted tools")
@@ -143,7 +167,7 @@ func TestAdapterHTTPBothSurfacesAndNoEnvelopeLeak(t *testing.T) {
 func TestAdapterRunnerSchemaFileAndTerminalStructuredOutput(t *testing.T) {
 	structured := `{"content":null,"tool_calls":[{"name":"lookup","arguments":{"key":"x"}}]}`
 	result, _ := json.Marshal(map[string]any{"event": "result", "result": map[string]any{"status": "SUCCESS", "response": "should never stream", "structured_output": json.RawMessage(structured)}})
-	bin, dir := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}`+"\n"+string(result), 0)
+	bin, dir := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`+"\n"+string(result), 0)
 	req, err := parseRequest([]byte(lookupRequest), true)
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +256,7 @@ func TestAdapterRefusesNativeToolsAndSupportsNestedSteps(t *testing.T) {
 		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE"}}`,
 		`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE"}}`,
 	} {
-		bin, _ := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}`+"\n"+step+"\n"+`{"event":"result","result":{"status":"SUCCESS","response":"should not reach client"}}`, 0)
+		bin, _ := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`+"\n"+step+"\n"+`{"event":"result","result":{"status":"SUCCESS","response":"should not reach client"}}`, 0)
 		r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
 		_, err := r.Run(context.Background(), req, nil)
 		if err == nil || asNative(err).Code != "invalid_tool_output" {
@@ -240,7 +264,7 @@ func TestAdapterRefusesNativeToolsAndSupportsNestedSteps(t *testing.T) {
 		}
 	}
 	// Ordinary chat also understands the current nested event shape.
-	bin, _ := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}
+	bin, _ := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}
 {"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"nested"}}
 {"event":"result","result":{"status":"SUCCESS","response":"nested"}}`, 0)
 	r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
@@ -422,7 +446,7 @@ func TestAdapterAllowsOnlyStructuredOutputFinish(t *testing.T) {
 	for _, tool := range []string{"finish", "run_command", "write_to_file", "finish_command"} {
 		step, _ := json.Marshal(map[string]any{"event": "step_update", "step_update": map[string]any{"step_type": "tool", "tool_name": tool, "state": "ACTIVE"}})
 		result, _ := json.Marshal(map[string]any{"event": "result", "result": map[string]any{"status": "SUCCESS", "structured_output": json.RawMessage(lookupEnvelope)}})
-		bin, _ := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}`+"\n"+string(step)+"\n"+string(result), 0)
+		bin, _ := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`+"\n"+string(step)+"\n"+string(result), 0)
 		r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
 		res, err := r.Run(context.Background(), req, nil)
 		if tool != "finish" {
@@ -459,5 +483,37 @@ func TestPreflightReportsHelpCommandFailure(t *testing.T) {
 	_, err := RunPreflight(context.Background(), bin, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "--help failed") {
 		t.Fatalf("want help command failure, got %v", err)
+	}
+}
+
+// reasoning_effort picks the listed model of that level: the level suffix is
+// replaced, a missing level falls to the highest listed below it, and a model
+// with no levels (or an unknown effort) is kept.
+func TestEffortPicksTheModelOfThatLevel(t *testing.T) {
+	models := []Model{{ID: "gemini-4-hydrogen-low"}, {ID: "gemini-4-hydrogen-medium"}, {ID: "gemini-4-hydrogen-high"},
+		{ID: "gemini-4-hydrogen-xhigh"}, {ID: "gemini-3.8-flash-low"}, {ID: "gemini-3.8-flash-high"}, {ID: "claude-sonnet-4-6"}}
+	for _, tc := range []struct{ model, effort, want string }{
+		{"gemini-4-hydrogen-medium", "high", "gemini-4-hydrogen-high"},
+		{"gemini-4-hydrogen-high", "minimal", "gemini-4-hydrogen-low"},
+		{"gemini-4-hydrogen-medium", "max", "gemini-4-hydrogen-xhigh"},
+		{"gemini-3.8-flash-low", "medium", "gemini-3.8-flash-low"},
+		{"gemini-3.8-flash-high", "xhigh", "gemini-3.8-flash-high"},
+		{"claude-sonnet-4-6", "high", "claude-sonnet-4-6"},
+		{"gemini-4-hydrogen-medium", "", "gemini-4-hydrogen-medium"},
+		{"gemini-4-hydrogen-medium", "loud", "gemini-4-hydrogen-medium"},
+	} {
+		if got := effortModel(tc.model, tc.effort, models); got != tc.want {
+			t.Errorf("%s at %q = %s, want %s", tc.model, tc.effort, got, tc.want)
+		}
+	}
+	for name, body := range map[string]string{
+		"text":             `{"model":"gemini-4-hydrogen-medium","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`,
+		"tools":            `{"model":"gemini-4-hydrogen-medium","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]}`,
+		"reasoning object": `{"model":"gemini-4-hydrogen-medium","reasoning":{"effort":"high"},"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]}`,
+	} {
+		req, err := parseRequest([]byte(body), true)
+		if err != nil || req.Effort != "high" {
+			t.Fatalf("%s: effort = %q, err %v", name, req.Effort, err)
+		}
 	}
 }

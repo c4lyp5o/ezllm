@@ -4,6 +4,13 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Antigravity turns run with no agent tools.** The bridge now runs every turn as its
+  own agent, which offers the model no file, shell, web or subagent tools. The CLI's
+  default agent could read files in the folder above its workspace (`/tmp`, shared
+  with the other bridges) and search the web without asking. Its coding-agent prompt
+  is gone too, so a short turn takes about a quarter of the input tokens (measured:
+  2,528 instead of 9,901). Caller tools still work: their turns list only the CLI's
+  `finish` tool, which returns the structured output.
 - **The Copilot update gate needs token counts.** With the session cache off,
   `bridge-check copilot --live` passed a turn that reported only AI credits, so a CLI
   whose usage reads as zero tokens could reach production. Both live checks now

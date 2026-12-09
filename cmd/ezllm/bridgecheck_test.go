@@ -306,7 +306,7 @@ func TestAgyGateRequiresSchemaFlagForDefaultCallerTools(t *testing.T) {
 	}
 	bin := filepath.Join(t.TempDir(), "agy")
 	for _, schema := range []bool{false, true} {
-		help := "--print --output-format --input-format --model --effort --disable-slash-commands "
+		help := "--print --output-format --input-format --model --effort --disable-slash-commands --agent "
 		if schema {
 			help += "--json-schema "
 		}
@@ -339,7 +339,7 @@ func TestAgyCacheGateRequiresConversationFlag(t *testing.T) {
 	}
 	bin := filepath.Join(t.TempDir(), "agy")
 	for _, resume := range []bool{false, true} {
-		help := "--print --output-format --input-format --model --effort --disable-slash-commands --json-schema "
+		help := "--print --output-format --input-format --model --effort --disable-slash-commands --agent --json-schema "
 		if resume {
 			help += "--conversation "
 		}

@@ -163,3 +163,35 @@ still exiting the CLI after every request. Only bounded metadata and a private
 workspace remain idle. The native input/cache mapping is also corrected. See
 [the conversation-cache design](agy-conversation-cache-design.md) for the native
 and HTTP evidence, counter semantics, lifecycle bounds and qualification.
+
+## Tool-less agent — 2026-12-09
+
+Measured on CLI 1.5.26. Decision 6 assumed nothing switches the agent's tools
+off. A custom agent does: `--agent NAME` loads `.agents/agents/NAME.md` from the
+workspace, and its `tools` list is all the native tools the model sees. The
+bridge writes one per turn, `ezllm-bridge`, with an empty list and an empty
+body. A `--json-schema` turn lists `finish`, because the CLI returns the
+structured output through that tool; without it the CLI nags the model three
+times and returns no output.
+
+| probe | default agent | `ezllm-bridge` |
+| --- | --- | --- |
+| "Say ok." on `gemini-4-hydrogen-low` (live) | 9,901 input tokens | 2,528 input tokens |
+| tools offered (capture) | 15, with 25,779 characters of schema | `manage_task`; `finish` on schema turns |
+| system prompt (capture) | 14,261 characters | 6,675 characters |
+| `read_file` on a file in the workspace's parent directory | ran unasked | refused: unknown tool |
+| `search_web` | ran unasked, with an extra grounded model call | refused: unknown tool |
+| `run_command` | denied; the turn ended with no reply | refused: unknown tool |
+| `--json-schema` (live) | structured output | structured output |
+
+The captures are what the CLI sent to a local stand-in for the Gemini API
+(`GEMINI_API_KEY` mode, TLS intercepted on loopback); the live rows used the
+subscription login. In production the workspace's parent is `/tmp`, which the
+other bridges share. `manage_task` only lists or stops background tasks, and no
+tool can start one.
+
+A missing agent file fails the turn before any model call (`unknown agent`), and
+the bridge kills a turn whose `init` names another agent. With an empty body the
+CLI adds no `<System Prompt>` block. A body would not arrive verbatim: every line
+that starts with `# ` (after trimming) becomes an XML section, even inside a code
+fence, so caller system prompts still travel in the transcript.

@@ -76,23 +76,30 @@ All variables: [environment.md](environment.md#antigravity-bridge).
 
 ## Lockdown
 
-`agy` is a coding agent with its own tools (`run_command`, `write_to_file`, …)
-and it runs **on the ezllm host**, next to `/data`. No flag switches
-those tools off, so the bridge holds them to what headless mode does by default
-and refuses anything looser:
+`agy` is a coding agent with its own tools (`run_command`, `read_file`,
+`search_web`, …) and it runs **on the ezllm host**, next to `/data`. The bridge
+runs every turn as its own agent, which has no tools, and keeps headless mode's
+defaults behind it:
 
+- **No tools.** Each turn runs as `ezllm-bridge`, an agent the bridge writes into
+  the turn's workspace with an empty tool list (`--agent`). The model is offered
+  no file, shell, web or subagent tools, and the CLI refuses a call to one as an
+  unknown tool. A turn with caller tools lists only `finish`, which returns the
+  structured output. The CLI's default agent read files outside the workspace
+  and searched the web without asking (measured on 1.5.26).
 - **No `--dangerously-skip-permissions`.** In print mode a tool that needs
-  approval is soft-denied: the turn continues without it.
-- **Per-turn check.** The CLI's `init` event states its `permission_mode`; a turn
-  that reports anything but `request-review` or `strict` is killed before the
-  model answers (500 `lockdown`).
+  approval is denied, and the turn ends.
+- **Per-turn check.** The CLI's `init` event states its `permission_mode` and its
+  `agent`. A turn that reports a mode other than `request-review` or `strict`, or
+  an agent other than `ezllm-bridge`, is killed before the model answers
+  (500 `lockdown`).
 - **Boot check.** `~/.agy-sub/.gemini/antigravity-cli/settings.json` must not set
   `toolPermission` to anything else, `allowNonWorkspaceAccess: true`,
   `agentMode: "auto"`, or any `permissions.allow` rule. The `trustedWorkspaces`
   the first interactive run writes is fine.
 - **Empty workspace.** Each turn runs in a fresh temp directory that is deleted
-  afterwards, so workspace-scoped reads and writes (auto-allowed) find nothing
-  and leave nothing.
+  afterwards. It holds only the agent file and, for caller tools, the output
+  schema.
 - **Allowlisted environment.** The child gets `PATH`, locale, CA and proxy
   variables and `HOME` — never `EZLLM_MASTER_KEY`, provider keys,
   `GEMINI_API_KEY`, `AGY_ADC_AUTH` or the D-Bus address.
@@ -135,12 +142,11 @@ includes the full CLI turn. Invalid envelopes return `502 invalid_tool_output`
 without leaking JSON into chat. There are no automatic repair prompts. The
 existing router retry/failover policy can handle the upstream failure.
 
-Native agent tool permissions are not loosened. The prompt directs the CLI to
-select caller tools instead of using its built-ins. The CLI's `finish` tool
-may submit structured output; every other reported native tool step fails the
-adapter turn. The submitted output still has to pass validation. This is a detection guard, not a native tools-off
-switch: existing headless lockdown and the empty workspace remain necessary.
-Model compliance is not guaranteed. Route workloads that need proven native
+The bridge's agent offers the model one native tool, the CLI's `finish`, which
+submits the structured output. A call to any other native tool fails as an
+unknown tool, and a reported native tool step still fails the adapter turn. The
+submitted output still has to pass validation. Model compliance is not
+guaranteed. Route workloads that need proven native
 function calling to another provider.
 
 Run the two-turn live proof (uses subscription quota) against your pinned CLI:
@@ -175,10 +181,11 @@ filesystem or shell tools. Use `EZLLM_AGY_MODEL` to test another model.
 - **Plain chat streams as it is written.** Measured on 1.5.24: an eight-sentence answer
   came in 32 deltas, the first at 4.6 s of a 6.2 s turn. Requests with caller tools
   still arrive whole: the bridge validates the complete envelope first.
-- **Harness overhead.** Every turn carries the CLI's agent prompt: ~6.7k input
-  tokens on Gemini; the earlier Claude sample reported ~4k native cold input
-  plus ~3.8k separate cache reads, measured on a one-word reply. Cached reads
-  are separate from native input, then included in the OpenAI prompt total.
+- **Harness overhead.** Every turn still carries part of the CLI's own prompt:
+  workspace details, notes on background tasks and artifacts, and short
+  guidelines. Measured on 1.5.26 with `gemini-4-hydrogen-low`, "Say ok." took
+  2,528 input tokens; the CLI's default agent took 9,901. Cached reads are
+  separate from native input, then included in the OpenAI prompt total.
 
 ## Plan limits on the provider card
 

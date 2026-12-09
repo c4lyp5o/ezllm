@@ -89,17 +89,44 @@ func (r *Runner) slots() *bridgeutil.Slots {
 	return r.adm
 }
 
-// argv is the headless invocation. No --dangerously-skip-permissions: shell
-// commands stay on Ask and are soft-denied in print mode, and writes are
-// confined to the empty per-request workspace. --disable-slash-commands keeps a
-// prompt that starts with "/" from running a CLI command or skill.
+// argv is the headless invocation. --agent runs the turn as the bridge's own
+// agent (writeAgent), which has no tools. No --dangerously-skip-permissions
+// either, so a tool the agent lacks could not run unasked anyway.
+// --disable-slash-commands keeps a prompt that starts with "/" from running a
+// CLI command or skill.
 //
 // --print takes the prompt as its VALUE: a bare -p followed by a flag swallows
 // that flag (measured, 1.4.7: exit 2, "-p took --output-format as its
 // prompt"). The prompt arrives on stdin, so the value is explicitly empty.
 func argv(req Request) []string {
 	return []string{"--print=", "--output-format", "stream-json", "--input-format", "stream-json",
-		"--disable-slash-commands", "--model", req.Model}
+		"--disable-slash-commands", "--agent", bridgeAgent, "--model", req.Model}
+}
+
+// bridgeAgent is the custom agent every turn runs as.
+const bridgeAgent = "ezllm-bridge"
+
+// writeAgent puts the bridge's agent in the turn's workspace, where the CLI
+// looks for it (.agents/agents). It replaces the CLI's coding agent and its
+// prompt (measured, 1.5.26: 9,901 input tokens for "Say ok." became 2,528).
+// Its tool list is empty, so the model gets no file, shell, web or subagent
+// tools, and the CLI refuses a call to one as an unknown tool. The default agent
+// read files outside the workspace and searched the web without asking.
+// --json-schema returns its result through the CLI's finish tool, so a schema
+// turn lists that one. The body is empty: the CLI adds no system prompt of
+// its own.
+func writeAgent(work string, schema bool) error {
+	tools := "[]"
+	if schema {
+		tools = "[finish]"
+	}
+	dir := filepath.Join(work, ".agents", "agents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	def := "---\nname: " + bridgeAgent + "\ndescription: Plain model access through ezllm, with no tools.\n" +
+		"tools: " + tools + "\nmainAgent: true\nsubagent: false\nmodel: inherit\ncommandExecutionPolicy: off\n---\n"
+	return os.WriteFile(filepath.Join(dir, bridgeAgent+".md"), []byte(def), 0o600)
 }
 
 // frame is one stdout NDJSON line.
@@ -119,6 +146,7 @@ type frame struct {
 	} `json:"step_update"`
 	Init *struct {
 		PermissionMode string `json:"permission_mode"`
+		Agent          string `json:"agent"`
 	} `json:"init"`
 	Result *struct {
 		ConversationID   string          `json:"conversation_id"`
@@ -164,6 +192,9 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 			return Result{}, fmt.Errorf("agy-bridge: cannot create work dir: %w", err)
 		}
 		defer os.RemoveAll(work)
+	}
+	if err := writeAgent(work, req.Adapter != nil); err != nil {
+		return Result{}, fmt.Errorf("agy-bridge: cannot write the bridge agent: %w", err)
 	}
 
 	args := argv(req)
@@ -280,6 +311,11 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 			if f.Init != nil && !SafePermissionMode(f.Init.PermissionMode) {
 				return res, &NativeError{Status: 500, Type: "api_error", Code: "lockdown",
 					Message: "agy-bridge: the CLI reports permission_mode " + f.Init.PermissionMode + "; refusing the turn (docs/agy-bridge-runbook.md#lockdown)"}
+			}
+			// Any other agent would bring the CLI's own tools back.
+			if f.Init != nil && f.Init.Agent != bridgeAgent {
+				return res, &NativeError{Status: 500, Type: "api_error", Code: "lockdown",
+					Message: fmt.Sprintf("agy-bridge: the CLI reports agent %q, not %s; refusing the turn (docs/agy-bridge-runbook.md#lockdown)", f.Init.Agent, bridgeAgent)}
 			}
 		case "step_update":
 			// Current releases nest step payloads; retain flat-frame support for

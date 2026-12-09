@@ -143,7 +143,7 @@ func TestAdapterHTTPBothSurfacesAndNoEnvelopeLeak(t *testing.T) {
 func TestAdapterRunnerSchemaFileAndTerminalStructuredOutput(t *testing.T) {
 	structured := `{"content":null,"tool_calls":[{"name":"lookup","arguments":{"key":"x"}}]}`
 	result, _ := json.Marshal(map[string]any{"event": "result", "result": map[string]any{"status": "SUCCESS", "response": "should never stream", "structured_output": json.RawMessage(structured)}})
-	bin, dir := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}`+"\n"+string(result), 0)
+	bin, dir := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`+"\n"+string(result), 0)
 	req, err := parseRequest([]byte(lookupRequest), true)
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestAdapterRefusesNativeToolsAndSupportsNestedSteps(t *testing.T) {
 		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE"}}`,
 		`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE"}}`,
 	} {
-		bin, _ := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}`+"\n"+step+"\n"+`{"event":"result","result":{"status":"SUCCESS","response":"should not reach client"}}`, 0)
+		bin, _ := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`+"\n"+step+"\n"+`{"event":"result","result":{"status":"SUCCESS","response":"should not reach client"}}`, 0)
 		r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
 		_, err := r.Run(context.Background(), req, nil)
 		if err == nil || asNative(err).Code != "invalid_tool_output" {
@@ -240,7 +240,7 @@ func TestAdapterRefusesNativeToolsAndSupportsNestedSteps(t *testing.T) {
 		}
 	}
 	// Ordinary chat also understands the current nested event shape.
-	bin, _ := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}
+	bin, _ := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}
 {"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"nested"}}
 {"event":"result","result":{"status":"SUCCESS","response":"nested"}}`, 0)
 	r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
@@ -422,7 +422,7 @@ func TestAdapterAllowsOnlyStructuredOutputFinish(t *testing.T) {
 	for _, tool := range []string{"finish", "run_command", "write_to_file", "finish_command"} {
 		step, _ := json.Marshal(map[string]any{"event": "step_update", "step_update": map[string]any{"step_type": "tool", "tool_name": tool, "state": "ACTIVE"}})
 		result, _ := json.Marshal(map[string]any{"event": "result", "result": map[string]any{"status": "SUCCESS", "structured_output": json.RawMessage(lookupEnvelope)}})
-		bin, _ := fakeAgy(t, `{"event":"init","init":{"permission_mode":"request-review"}}`+"\n"+string(step)+"\n"+string(result), 0)
+		bin, _ := fakeAgy(t, `{"event":"init","init":{"agent":"ezllm-bridge","permission_mode":"request-review"}}`+"\n"+string(step)+"\n"+string(result), 0)
 		r := &Runner{Bin: bin, Home: t.TempDir(), Timeout: 10 * time.Second}
 		res, err := r.Run(context.Background(), req, nil)
 		if tool != "finish" {

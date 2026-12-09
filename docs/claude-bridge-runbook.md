@@ -76,7 +76,8 @@ CLI's default (137 and 139). `temperature` and `top_p` are still dropped: subscr
 routes reject them.
 
 OpenAI chat clients work through ezllm's normal translation. Only the newest
-two `cache_control` markers survive (native spends two of upstream's four).
+two `cache_control` markers survive (native spends two of upstream's four), or
+one when the request also sets a top-level `cache_control`.
 
 ## Verify
 

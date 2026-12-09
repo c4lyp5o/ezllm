@@ -35,8 +35,12 @@ type Request struct {
 	// the same answer in 137 and 139 output tokens.
 	Thinking     json.RawMessage `json:"thinking,omitempty"`
 	OutputConfig json.RawMessage `json:"output_config,omitempty"`
-	// ContextManagement passes through as on the Messages API too.
+	// ContextManagement and the top-level CacheControl (automatic caching)
+	// pass through as on the Messages API too. Without the latter, a
+	// conversation that cached on the API was sent in full every turn
+	// (measured: 3,675 input tokens a turn against 4 plus 3,671 read).
 	ContextManagement json.RawMessage `json:"context_management,omitempty"`
+	CacheControl      json.RawMessage `json:"cache_control,omitempty"`
 }
 
 // Message is one conversation turn. Content stays raw: string or block array both
@@ -191,7 +195,11 @@ func BuildExtraBody(req Request) (string, error) {
 			tools = decoded
 		}
 	}
-	trimCacheMarkers(msgs, tools)
+	budget := clientCacheMarkers
+	if present(req.CacheControl) {
+		budget-- // automatic caching takes one of the four breakpoint slots
+	}
+	trimCacheMarkers(msgs, tools, budget)
 	body := map[string]any{
 		"messages": msgs,
 		"stream":   req.Stream,
@@ -235,6 +243,9 @@ func BuildExtraBody(req Request) (string, error) {
 	if present(req.OutputConfig) {
 		body["output_config"] = req.OutputConfig
 	}
+	if present(req.CacheControl) {
+		body["cache_control"] = req.CacheControl
+	}
 	out, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("claude-bridge: cannot encode upstream body: %w", err)
@@ -247,14 +258,15 @@ func BuildExtraBody(req Request) (string, error) {
 // on CLI 2.1.306: two client markers cached normally, four were refused with
 // "A maximum of 4 blocks with cache_control may be provided. Found 6." Hermes
 // marks its system prompt and last three messages by default, so without the
-// trim every agent turn on this hop would be a 400.
+// trim every agent turn on this hop would be a 400. A top-level cache_control
+// (automatic caching) takes one of the two.
 const clientCacheMarkers = 2
 
-// trimCacheMarkers keeps the newest clientCacheMarkers breakpoints and strips
-// the rest. Newest first, messages before tools: a marker late in the
-// conversation caches everything before it, tools included, so the older
-// markers are the ones that add least.
-func trimCacheMarkers(msgs []map[string]any, tools any) {
+// trimCacheMarkers keeps the newest budget breakpoints and strips the rest.
+// Newest first, messages before tools: a marker late in the conversation
+// caches everything before it, tools included, so the older markers are the
+// ones that add least.
+func trimCacheMarkers(msgs []map[string]any, tools any, budget int) {
 	kept := 0
 	visit := func(block any) {
 		b, ok := block.(map[string]any)
@@ -264,7 +276,7 @@ func trimCacheMarkers(msgs []map[string]any, tools any) {
 		if _, has := b["cache_control"]; !has {
 			return
 		}
-		if kept < clientCacheMarkers {
+		if kept < budget {
 			kept++
 			return
 		}

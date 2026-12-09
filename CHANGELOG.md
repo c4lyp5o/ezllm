@@ -50,6 +50,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   failed with "There's an issue with the selected model": the suffix and the bare
   names reached the API, which has no such model ids. Claude 5 models have a 1M
   context window by default.
+- **Automatic caching works on Claude models.** The bridge dropped a top-level
+  `cache_control`, so a long conversation paid its full prompt on every turn. Now the
+  second call of a 3,750-token conversation costs 4 input tokens, and the rest is read
+  from the cache.
 - **`reasoning_effort` reaches Claude models from chat clients.** Translation maps it to
   `output_config.effort` on models that take one, instead of dropping it.
 - **Copilot subscription honours `reasoning_effort` and `parallel_tool_calls`.** They

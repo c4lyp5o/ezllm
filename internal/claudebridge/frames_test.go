@@ -429,3 +429,39 @@ func TestExtraBodyModelIsAnAPIModelID(t *testing.T) {
 		}
 	}
 }
+
+// Automatic caching passes through and takes one of the client's two
+// breakpoint slots, so the request stays within upstream's four.
+func TestExtraBodyPassesAutomaticCaching(t *testing.T) {
+	mark := `,"cache_control":{"type":"ephemeral"}`
+	req, err := ParseRequest([]byte(`{"model":"claude-haiku-5-5","cache_control":{"type":"ephemeral","ttl":"1h"},"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"u0"` + mark + `}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"a0"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"u1"` + mark + `}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CacheControl json.RawMessage `json:"cache_control"`
+		Messages     []struct {
+			Content []map[string]any `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.CacheControl) != `{"type":"ephemeral","ttl":"1h"}` {
+		t.Errorf("top-level cache_control = %s, want the client's", got.CacheControl)
+	}
+	var kept []string
+	for _, m := range got.Messages {
+		for _, b := range m.Content {
+			if b["cache_control"] != nil {
+				kept = append(kept, b["text"].(string))
+			}
+		}
+	}
+	if strings.Join(kept, ",") != "u1" {
+		t.Errorf("block markers kept on %v, want u1 only (automatic caching takes the other slot)", kept)
+	}
+}

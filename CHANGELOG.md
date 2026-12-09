@@ -47,9 +47,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Copilot requests no longer ask for thinking summaries.** The CLI asked for
   summarized thinking on every request, though the bridge never returns thinking text.
   Requests now get the API's default: no summary.
-- **Output limits work on Copilot.** `max_completion_tokens` (or `max_tokens`) now caps
-  the reply, as on the API. The Copilot bridge used to refuse both, so the router sent
-  every limited request elsewhere. A CLI older than 1.0.113 still refuses them.
+- **Output limits work on Copilot's Claude models.** `max_completion_tokens` (or
+  `max_tokens`) now caps the reply, as on the API. The Copilot bridge used to refuse
+  both, so the router sent every limited request elsewhere; a CLI older than 1.0.113
+  still refuses them. On GPT models the limit changes nothing: the CLI sends them none.
 - **ChatGPT turns carry only what you send.** Codex added about 5,000 tokens to every
   turn: a skills catalog, multi-agent instructions and tools, a description of its own
   folder and sandbox, and a code-mode tool that hid your tools inside JavaScript. The

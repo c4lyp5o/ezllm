@@ -81,6 +81,9 @@ type ChannelTurn struct {
 	// MaxOutputTokens caps the reply when set, as the session's
 	// inference.capabilities.limits.max_output_tokens (protocol 4 only).
 	MaxOutputTokens int
+	// ResponseFormat constrains the reply to a JSON schema when set, as
+	// session.send's responseFormat (protocol 4 only).
+	ResponseFormat map[string]any
 	// OnTools synchronously delivers a complete batch before accounting cleanup.
 	OnTools      func(Result) error
 	cacheHistory []json.RawMessage
@@ -477,10 +480,13 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 	if err := c.ping(); err != nil {
 		return res, err
 	}
-	// Protocol 3 documents no place for a limit, and one it dropped would go
-	// unnoticed: the router takes the request elsewhere instead, at no cost.
+	// Protocol 3 documents no place for a limit or a schema, and one it dropped
+	// would go unnoticed: the router takes the request elsewhere instead, at no cost.
 	if c.protocol < 4 && turn.MaxOutputTokens > 0 {
 		return res, &Failure{Code: "chat_parameter_unsupported", Msg: "copilot-bridge: output token limits need the CLI's protocol 4 channel", BeforeInference: true}
+	}
+	if c.protocol < 4 && turn.ResponseFormat != nil {
+		return res, &Failure{Code: "chat_parameter_unsupported", Msg: "copilot-bridge: response_format json_schema needs the CLI's protocol 4 channel", BeforeInference: true}
 	}
 	if len(turn.Attachments) > 0 {
 		if err := c.validateImages(turn.Model, turn.Attachments); err != nil {
@@ -555,6 +561,11 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 	send := map[string]any{"sessionId": created.SessionID, "prompt": prompt}
 	if len(turn.Attachments) > 0 {
 		send["attachments"] = turn.Attachments
+	}
+	// Per turn, so a cached session's next turn sends its own (CLI 1.0.114 sends
+	// it upstream as Claude's output_config.format).
+	if turn.ResponseFormat != nil {
+		send["responseFormat"] = turn.ResponseFormat
 	}
 	if err := c.call("session.send", send, nil); err != nil {
 		failure := classifyCreate(err)

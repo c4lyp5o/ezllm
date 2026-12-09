@@ -4,6 +4,9 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **JSON schemas work on Copilot.** `response_format` with `json_schema` now holds the
+  reply to your schema, as on the API. The Copilot bridge used to refuse it.
+  `json_object` is still refused: the CLI has no such format.
 - **Claude Sonnet 5.5 on Copilot runs at the API's default effort.** Without
   `reasoning_effort` the CLI ran every model at `medium`. Sonnet 5.5 now runs at `high`,
   as a direct API call does. Claude Opus 5.5 and Claude Haiku 5.5 stay at `medium`,

@@ -24,8 +24,11 @@ type Request struct {
 	// MaxOutputTokens is max_completion_tokens, or max_tokens without it; 0
 	// when the client set neither. Only the channel can honour it.
 	MaxOutputTokens int
-	Stream          bool
-	IncludeUsage    bool
+	// ResponseFormat is a json_schema response_format in the SDK's shape, for
+	// session.send; nil for text. Only the channel can honour it.
+	ResponseFormat map[string]any
+	Stream         bool
+	IncludeUsage   bool
 	// Prompt is system + transcript, for the `copilot -p` fallback.
 	Prompt string
 	// System and Transcript are the two halves separately, for the channel, which
@@ -60,12 +63,10 @@ type chatRequest struct {
 	Functions           json.RawMessage `json:"functions"`
 	MaxTokens           json.RawMessage `json:"max_tokens"`
 	MaxCompletionTokens json.RawMessage `json:"max_completion_tokens"`
-	ResponseFormat      *struct {
-		Type string `json:"type"`
-	} `json:"response_format"`
-	N               *int   `json:"n"`
-	ReasoningEffort string `json:"reasoning_effort"`
-	Reasoning       *struct {
+	ResponseFormat      *formatIn       `json:"response_format"`
+	N                   *int            `json:"n"`
+	ReasoningEffort     string          `json:"reasoning_effort"`
+	Reasoning           *struct {
 		Effort string `json:"effort"`
 	} `json:"reasoning"`
 	ParallelToolCalls *bool `json:"parallel_tool_calls"`
@@ -84,6 +85,17 @@ var apiDefaultEffort = map[string]string{
 	"claude-haiku-5.5":  "medium",
 	"claude-opus-5.5":   "medium",
 	"claude-sonnet-5.5": "high",
+}
+
+// formatIn is response_format as the Chat Completions API takes it.
+type formatIn struct {
+	Type       string `json:"type"`
+	JSONSchema *struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Schema      json.RawMessage `json:"schema"`
+		Strict      *bool           `json:"strict"`
+	} `json:"json_schema"`
 }
 
 type streamOptions struct {
@@ -135,9 +147,9 @@ func ParseRequest(body []byte) (Request, error) {
 	if in.N != nil && *in.N > 1 {
 		return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "n > 1 is not supported on this Copilot hop"}
 	}
-	if in.ResponseFormat != nil && in.ResponseFormat.Type != "" && in.ResponseFormat.Type != "text" {
-		return Request{}, Unsupported{Code: "chat_parameter_unsupported",
-			Msg: "response_format " + in.ResponseFormat.Type + " is not supported on this Copilot hop"}
+	format, err := responseFormat(in.ResponseFormat)
+	if err != nil {
+		return Request{}, err
 	}
 
 	effort := in.ReasoningEffort
@@ -152,7 +164,7 @@ func ParseRequest(body []byte) (Request, error) {
 		effort = apiDefaultEffort[strings.TrimSpace(in.Model)]
 	}
 
-	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls, MaxOutputTokens: limit}
+	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls, MaxOutputTokens: limit, ResponseFormat: format}
 	if in.StreamOptions != nil {
 		req.IncludeUsage = in.StreamOptions.IncludeUsage
 	}
@@ -210,6 +222,30 @@ func ParseRequest(body []byte) (Request, error) {
 	req.SystemLen = len(sysText)
 	req.Turns = len(turns)
 	return req, nil
+}
+
+// responseFormat maps a json_schema response_format onto the SDK's
+// ResponseFormat, strict included as sent: the SDK passes it to OpenAI models, and
+// Anthropic models always enforce the schema. The SDK has no json_object.
+func responseFormat(in *formatIn) (map[string]any, error) {
+	if in == nil || in.Type == "" || in.Type == "text" {
+		return nil, nil
+	}
+	if in.Type != "json_schema" {
+		return nil, Unsupported{Code: "chat_parameter_unsupported", Msg: "response_format " + in.Type + " is not supported on this Copilot hop"}
+	}
+	js := in.JSONSchema
+	if js == nil || strings.TrimSpace(js.Name) == "" || !strings.HasPrefix(strings.TrimSpace(string(js.Schema)), "{") {
+		return nil, Unsupported{Code: "invalid_request", Msg: "response_format json_schema needs a name and a schema object"}
+	}
+	schema := map[string]any{"name": js.Name, "schema": js.Schema}
+	if js.Description != "" {
+		schema["description"] = js.Description
+	}
+	if js.Strict != nil {
+		schema["strict"] = *js.Strict
+	}
+	return map[string]any{"type": "json_schema", "jsonSchema": schema}, nil
 }
 
 // outputLimit is the first limit set, max_completion_tokens before the older

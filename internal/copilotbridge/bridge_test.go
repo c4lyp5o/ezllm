@@ -106,17 +106,19 @@ func TestParseRequestFlattensHistoryAndSystem(t *testing.T) {
 
 func TestParseRequestRefusesWhatTheCLICannotCarry(t *testing.T) {
 	cases := map[string]struct{ body, code string }{
-		"non-function tool": {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom","custom":{"name":"f"}}]}`, "chat_tools_unsupported"},
-		"duplicate tool":    {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}]}`, "invalid_request"},
-		"choice not listed": {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":{"type":"function","function":{"name":"g"}}}`, "invalid_request"},
-		"legacy functions":  {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
-		"zero max tokens":   {`{"model":"m","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
-		"string limit":      {`{"model":"m","max_completion_tokens":"10","messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
-		"fractional limit":  {`{"model":"m","max_completion_tokens":1.5,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
-		"n>1":               {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"json format":       {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"image part":        {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
-		"no user turn":      {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
+		"non-function tool":    {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom","custom":{"name":"f"}}]}`, "chat_tools_unsupported"},
+		"duplicate tool":       {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}]}`, "invalid_request"},
+		"choice not listed":    {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":{"type":"function","function":{"name":"g"}}}`, "invalid_request"},
+		"legacy functions":     {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
+		"zero max tokens":      {`{"model":"m","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"string limit":         {`{"model":"m","max_completion_tokens":"10","messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"fractional limit":     {`{"model":"m","max_completion_tokens":1.5,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"n>1":                  {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"json format":          {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"schema without name":  {`{"model":"m","response_format":{"type":"json_schema","json_schema":{"schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"schema not an object": {`{"model":"m","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":true}},"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"image part":           {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
+		"no user turn":         {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
 	}
 	for name, tc := range cases {
 		_, err := ParseRequest([]byte(tc.body))
@@ -513,6 +515,34 @@ func TestPlainChatFallsBackToPWhenTheChannelIsRefused(t *testing.T) {
 	rec = postChat(s, `{"model":"auto","max_tokens":50,"messages":[{"role":"user","content":"x"}]}`)
 	if rec.Code != http.StatusBadRequest || plain != 2 {
 		t.Errorf("limit: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+	// Or hold it to a schema.
+	rec = postChat(s, `{"model":"auto","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+	if rec.Code != http.StatusBadRequest || plain != 2 {
+		t.Errorf("schema: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+}
+
+// A json_schema response_format reaches the turn in the SDK's shape, strict and
+// description as sent.
+func TestJSONSchemaReachesTheChannel(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}}}
+	rec := postChat(s, `{"model":"auto","response_format":{"type":"json_schema","json_schema":{"name":"answer","description":"d","strict":false,"schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}}},"messages":[{"role":"user","content":"x"}]}`)
+	got, _ := json.Marshal(turn.ResponseFormat)
+	want := `{"jsonSchema":{"description":"d","name":"answer","schema":{"type":"object","properties":{"ok":{"type":"boolean"}}},"strict":false},"type":"json_schema"}`
+	if rec.Code != http.StatusOK || string(got) != want {
+		t.Errorf("%d: format = %s\nwant %s", rec.Code, got, want)
+	}
+	postChat(s, `{"model":"auto","response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+	if got, _ := json.Marshal(turn.ResponseFormat); string(got) != `{"jsonSchema":{"name":"answer","schema":{"type":"object"}},"type":"json_schema"}` {
+		t.Errorf("without strict the provider decides, so none is sent: %s", got)
+	}
+	postChat(s, `{"model":"auto","response_format":{"type":"text"},"messages":[{"role":"user","content":"x"}]}`)
+	if turn.ResponseFormat != nil {
+		t.Errorf("text is no format: %v", turn.ResponseFormat)
 	}
 }
 

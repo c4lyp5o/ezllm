@@ -98,8 +98,11 @@ request time:
   `inference.capabilities.limits.max_output_tokens`, which the CLI sends upstream as
   `max_tokens` (otherwise the model's 128000). A limited request never falls back to
   `-p`, which cannot cap a reply, and a protocol 3 channel answers 400
-  `chat_parameter_unsupported` so the router takes it elsewhere. No `response_format`,
-  `n>1` or logprobs.
+  `chat_parameter_unsupported` so the router takes it elsewhere.
+- `response_format` `json_schema` holds the reply to the schema. It is the turn's
+  `responseFormat` on `session.send` (Claude's `output_config.format`), with `strict`
+  as sent. Like a limit, it needs protocol 4 and never falls back to `-p`. The SDK has
+  no `json_object`, so that is refused, and so are `n>1` and logprobs.
 - History is FLATTENED into one prompt. The caller's system text replaces the
   CLI's system message (on the `-p` fallback it is flattened too, behind the CLI's
   own scaffolding).

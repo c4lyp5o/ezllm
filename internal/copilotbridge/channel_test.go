@@ -726,3 +726,34 @@ func TestOutputLimitReachesTheSessionOnProtocol4Only(t *testing.T) {
 		t.Fatalf("protocol 3: %v, session created: %v", err, old.called("session.create"))
 	}
 }
+
+// A schema is the turn's own: it rides session.send. Protocol 3 documents no
+// place for it, so there it is refused before any session exists.
+func TestResponseFormatRidesTheSendOnProtocol4Only(t *testing.T) {
+	turn := channelTurn()
+	turn.ResponseFormat = map[string]any{"type": "json_schema", "jsonSchema": map[string]any{"name": "a", "schema": map[string]any{"type": "object"}}}
+	f := &fakeCLI{events: []string{`{"type":"assistant.message","data":{"content":"{}"}}`, evIdle}}
+	if _, err := f.drive(t, turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	var send struct {
+		ResponseFormat struct {
+			Type       string `json:"type"`
+			JSONSchema struct {
+				Name string `json:"name"`
+			} `json:"jsonSchema"`
+		} `json:"responseFormat"`
+	}
+	if err := json.Unmarshal(f.params["session.send"], &send); err != nil || send.ResponseFormat.Type != "json_schema" || send.ResponseFormat.JSONSchema.Name != "a" {
+		t.Fatalf("session.send = %s (%v)", f.params["session.send"], err)
+	}
+	if strings.Contains(string(f.params["session.create"]), "jsonSchema") {
+		t.Error("the schema is per turn, not part of the session")
+	}
+	old := &fakeCLI{protocol: 3, events: f.events}
+	_, err := old.drive(t, turn, nil)
+	var typed *Failure
+	if !errors.As(err, &typed) || typed.Code != "chat_parameter_unsupported" || !typed.BeforeInference || old.called("session.create") {
+		t.Fatalf("protocol 3: %v, session created: %v", err, old.called("session.create"))
+	}
+}

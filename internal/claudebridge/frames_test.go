@@ -360,3 +360,44 @@ func TestThinkingAndEffortReachUpstream(t *testing.T) {
 		t.Fatal("an effort the API does not define reached the CLI environment")
 	}
 }
+
+// What the client leaves out reaches upstream as the API's default, never as
+// Claude Code's own: adaptive thinking on Claude 5, none on earlier models,
+// and no context edits (the CLI's clear_thinking edit failed every request
+// with thinking disabled). The client's own settings pass unchanged.
+func TestExtraBodySendsTheAPIDefaultsForWhatTheClientLeftOut(t *testing.T) {
+	fields := func(raw string) map[string]json.RawMessage {
+		t.Helper()
+		req, err := ParseRequest([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body(t, req)), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for model, want := range map[string]string{
+		"claude-haiku-5-5":           `{"type":"adaptive"}`,
+		"claude-opus-5-5[1m]":        `{"type":"adaptive"}`,
+		"opus":                       `{"type":"adaptive"}`,
+		"claude-opus-4-8":            `{"type":"disabled"}`,
+		"claude-haiku-4-5":           `{"type":"disabled"}`,
+		"claude-sonnet-4-5-20250929": `{"type":"disabled"}`,
+		"claude-3-7-sonnet-20250219": `{"type":"disabled"}`,
+	} {
+		got := fields(`{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+		if string(got["thinking"]) != want {
+			t.Errorf("%s: thinking = %s, want %s", model, got["thinking"], want)
+		}
+		if string(got["context_management"]) != `{"edits":[]}` {
+			t.Errorf("%s: context_management = %s, want an empty edit list", model, got["context_management"])
+		}
+	}
+	got := fields(`{"model":"claude-haiku-5-5","max_tokens":16,"thinking":{"type":"disabled"},` +
+		`"context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]},"messages":[{"role":"user","content":"hi"}]}`)
+	if string(got["thinking"]) != `{"type":"disabled"}` || string(got["context_management"]) != `{"edits":[{"type":"clear_tool_uses_20250919"}]}` {
+		t.Errorf("client settings changed: thinking=%s context_management=%s", got["thinking"], got["context_management"])
+	}
+}

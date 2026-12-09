@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -12,7 +13,8 @@ import (
 // Fields it cannot honour safely (server tools, parallel_tool_calls) are refused
 // as Unsupported before a process is spawned; sampling controls and metadata are
 // dropped, as subscription routes reject them (see
-// docs/design/claude-subscription-design.md).
+// docs/design/claude-subscription-design.md). Thinking and context management
+// the client leaves out are sent as the API's defaults (BuildExtraBody).
 //
 // Tools and ToolChoice stay raw: they reach upstream through the extra body
 // exactly as the client sent them, and native never runs them (it is spawned
@@ -33,6 +35,8 @@ type Request struct {
 	// the same answer in 137 and 139 output tokens.
 	Thinking     json.RawMessage `json:"thinking,omitempty"`
 	OutputConfig json.RawMessage `json:"output_config,omitempty"`
+	// ContextManagement passes through as on the Messages API too.
+	ContextManagement json.RawMessage `json:"context_management,omitempty"`
 }
 
 // Message is one conversation turn. Content stays raw: string or block array both
@@ -208,9 +212,24 @@ func BuildExtraBody(req Request) (string, error) {
 	if len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null" {
 		body["tool_choice"] = req.ToolChoice
 	}
-	if present(req.Thinking) {
-		body["thinking"] = req.Thinking
+	// What the client leaves out, Claude Code fills with its own settings
+	// (measured on CLI 2.1.332), so the API's defaults are sent instead. Its
+	// thinking is adaptive with display "updates" on every model: thinking
+	// came on where the API leaves it off (Claude Haiku 4.5 answered "ok"
+	// with 36 thinking tokens). Its context edit (clear_thinking_20251015,
+	// keep all) failed every request with thinking disabled ("strategy
+	// requires `thinking` to be enabled or adaptive"); an empty edit list
+	// replaces it. A null thinking is refused ("Input should be an object").
+	thinking := req.Thinking
+	if !present(thinking) {
+		thinking = defaultThinking(req.Model)
 	}
+	body["thinking"] = thinking
+	contextManagement := req.ContextManagement
+	if !present(contextManagement) {
+		contextManagement = json.RawMessage(`{"edits":[]}`)
+	}
+	body["context_management"] = contextManagement
 	if present(req.OutputConfig) {
 		body["output_config"] = req.OutputConfig
 	}
@@ -326,6 +345,29 @@ func ConversationSessionID(system string, req Request) string {
 
 func present(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"
+}
+
+// defaultThinking is how the Messages API thinks when a request sends no
+// thinking: adaptive on Claude 5 and later, with display at its default
+// (omitted), and not at all on earlier models (Claude Opus 4.8, Claude Haiku
+// 4.5).
+func defaultThinking(model string) json.RawMessage {
+	if g := claudeGeneration(model); g > 0 && g < 5 {
+		return json.RawMessage(`{"type":"disabled"}`)
+	}
+	return json.RawMessage(`{"type":"adaptive"}`)
+}
+
+// claudeGeneration is the major version a model id names (claude-opus-4-8 is
+// 4, claude-3-7-sonnet-20250219 is 3), or 0 when it names none, as the bare
+// aliases do: the CLI resolves those to its current models.
+func claudeGeneration(id string) int {
+	for _, part := range strings.Split(strings.ToLower(id), "-") {
+		if n, err := strconv.Atoi(part); err == nil {
+			return n
+		}
+	}
+	return 0
 }
 
 // effortLevels are the Messages API's output_config.effort values.

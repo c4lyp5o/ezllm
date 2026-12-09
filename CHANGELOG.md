@@ -39,6 +39,13 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Claude subscription honours effort and thinking.** `output_config` and `thinking`
   now pass through the Claude bridge, and the CLI uses your effort, or the model's API
   default when you send none. Before, every request ran at Claude Code's own effort.
+- **Claude requests with thinking turned off work.** Claude Code added a context edit
+  of its own to every request, and the API refused it whenever `thinking` was
+  `disabled`. The bridge now sends your `context_management`, or an empty one.
+- **Claude requests without `thinking` think as they would on the API.** Claude Code
+  turned adaptive thinking on for every model: Claude Haiku 4.5 answered "ok" with 36
+  thinking tokens. The bridge now sends the API's default: adaptive on Claude 5
+  models, off on earlier ones.
 - **`reasoning_effort` reaches Claude models from chat clients.** Translation maps it to
   `output_config.effort` on models that take one, instead of dropping it.
 - **Copilot subscription honours `reasoning_effort` and `parallel_tool_calls`.** They

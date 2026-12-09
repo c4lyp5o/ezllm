@@ -490,6 +490,10 @@ func liveClaude(ctx context.Context, bin, dir, model, toolModel string) []string
 	var problems []string
 	res, text, _, err := turn(claudebridge.Request{Model: model, MaxTokens: 64, Stream: true, Messages: user(livePrompt)})
 	problems = appendIf(problems, judgeTurn("plain turn", err, text, int64(res.Usage.OutputTokens), "", ""))
+	if u := res.Usage; err == nil && u.InputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens > claudebridge.ParityInputLimit {
+		problems = append(problems, fmt.Sprintf("live parity: the plain turn cost %d input tokens (limit %d); the CLI adds context the client did not send",
+			u.InputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens, claudebridge.ParityInputLimit))
+	}
 	if retryableBridgeProblems(problems) {
 		return problems
 	}

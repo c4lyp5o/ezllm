@@ -253,6 +253,14 @@ func BuildExtraBody(req Request) (string, error) {
 	return string(out), nil
 }
 
+// ParityInputLimit bounds the prompt tokens of a plain turn (system "Be
+// brief.", user "Reply with exactly: ok"). Measured on Claude Haiku 5.5 with
+// CLI 2.1.332: 51, most of it the two system blocks Claude Code always adds (a
+// billing line and "You are a Claude agent, built on Anthropic's Claude Agent
+// SDK."). A CLI that brings its own system prompt or tools back costs
+// thousands.
+const ParityInputLimit = 100
+
 // clientCacheMarkers is how many cache_control breakpoints the client may keep.
 // Upstream allows four per request and native spends two of its own. Measured
 // on CLI 2.1.306: two client markers cached normally, four were refused with

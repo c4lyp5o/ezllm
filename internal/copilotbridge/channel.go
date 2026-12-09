@@ -78,6 +78,9 @@ type ChannelTurn struct {
 	// parallel_tool_calls, as the SDK's inference options.
 	Effort        string
 	ParallelTools *bool
+	// MaxOutputTokens caps the reply when set, as the session's
+	// inference.capabilities.limits.max_output_tokens (protocol 4 only).
+	MaxOutputTokens int
 	// OnTools synchronously delivers a complete batch before accounting cleanup.
 	OnTools      func(Result) error
 	cacheHistory []json.RawMessage
@@ -369,6 +372,11 @@ func sessionConfig(turn ChannelTurn) map[string]any {
 	if turn.ParallelTools != nil {
 		cfg["allowMultipleToolCalls"] = *turn.ParallelTools
 	}
+	// Merged into the model's own capabilities (measured on CLI 1.0.114): the
+	// CLI sends it as max_tokens, which is otherwise the model's 128000.
+	if turn.MaxOutputTokens > 0 {
+		cfg["capabilities"] = map[string]any{"limits": map[string]any{"max_output_tokens": turn.MaxOutputTokens}}
+	}
 	return cfg
 }
 
@@ -398,6 +406,7 @@ func nestSessionConfig(flat map[string]any) map[string]any {
 		// copilot-sdk nodejs/src/client.ts: inference options.
 		"reasoningEffort":        {"inference", "reasoningEffort"},
 		"allowMultipleToolCalls": {"inference", "allowMultipleToolCalls"},
+		"capabilities":           {"inference", "capabilities"},
 	}
 	out := map[string]any{}
 	for k, v := range flat {
@@ -458,6 +467,11 @@ func driveTurn(c *rpcConn, turn ChannelTurn, delta func(string) error, onFirst f
 	began := time.Now()
 	if err := c.ping(); err != nil {
 		return res, err
+	}
+	// Protocol 3 documents no place for a limit, and one it dropped would go
+	// unnoticed: the router takes the request elsewhere instead, at no cost.
+	if c.protocol < 4 && turn.MaxOutputTokens > 0 {
+		return res, &Failure{Code: "chat_parameter_unsupported", Msg: "copilot-bridge: output token limits need the CLI's protocol 4 channel", BeforeInference: true}
 	}
 	if len(turn.Attachments) > 0 {
 		if err := c.validateImages(turn.Model, turn.Attachments); err != nil {

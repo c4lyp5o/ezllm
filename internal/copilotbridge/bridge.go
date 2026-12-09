@@ -211,12 +211,13 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		if onTools != nil {
 			toolSink = func(batch Result) error { started = true; return onTools(batch) }
 		}
-		res, err := s.Runner.RunChannel(r.Context(), ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Tools: req.Tools, Choice: req.Choice, Attachments: req.Attachments, Effort: req.Effort, ParallelTools: req.ParallelTools, OnTools: toolSink, cacheHistory: cacheHistory}, textSink)
+		res, err := s.Runner.RunChannel(r.Context(), ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Tools: req.Tools, Choice: req.Choice, Attachments: req.Attachments, Effort: req.Effort, ParallelTools: req.ParallelTools, MaxOutputTokens: req.MaxOutputTokens, OnTools: toolSink, cacheHistory: cacheHistory}, textSink)
 		// The channel refused before anything was billed or streamed. A request
-		// with tools needs the channel, so the refusal stands and the router fails
-		// over; plain chat does not, and -p can still serve it.
+		// with tools, images or an output limit needs the channel, so the refusal
+		// stands and the router fails over; plain chat does not, and -p can still
+		// serve it.
 		var f *Failure
-		if len(req.Tools) == 0 && len(req.Attachments) == 0 && !started && errors.As(err, &f) && f.Code == "chat_tools_unsupported" && f.BeforeInference && !res.hasWork() {
+		if len(req.Tools) == 0 && len(req.Attachments) == 0 && req.MaxOutputTokens == 0 && !started && errors.As(err, &f) && f.Code == "chat_tools_unsupported" && f.BeforeInference && !res.hasWork() {
 			s.logf("copilot-bridge: channel unavailable, plain chat falling back to -p: %s", err)
 			if er, ok := s.Runner.(effortRunner); ok && req.Effort != "" {
 				return er.RunEffort(r.Context(), req.Model, req.Effort, req.Prompt, delta)
@@ -354,9 +355,9 @@ func (s *Server) writeErr(w http.ResponseWriter, err error) {
 		case "vision_unsupported", "invalid_image":
 			bridgeutil.WriteJSONBytes(w, http.StatusBadRequest, ErrorEnvelope("invalid_request_error", f.Msg, f.Code))
 			return
-		case "chat_tools_unsupported":
-			// Refused before anything billable: the router fails over on this
-			// code without parking the hop (proxy classify.go refusesTools).
+		case "chat_tools_unsupported", "chat_parameter_unsupported":
+			// Refused before anything billable: the router fails over on these
+			// codes without parking the hop (proxy classify.go refusesTools).
 			bridgeutil.WriteJSONBytes(w, http.StatusBadRequest, ErrorEnvelope("invalid_request_error", f.Msg, f.Code))
 			return
 		case "not_logged_in":

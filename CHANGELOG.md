@@ -4,6 +4,9 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Output limits work on Copilot.** `max_completion_tokens` (or `max_tokens`) now caps
+  the reply, as on the API. The Copilot bridge used to refuse both, so the router sent
+  every limited request elsewhere. A CLI older than 1.0.113 still refuses them.
 - **ChatGPT turns carry only what you send.** Codex added about 5,000 tokens to every
   turn: a skills catalog, multi-agent instructions and tools, a description of its own
   folder and sandbox, and a code-mode tool that hid your tools inside JavaScript. The

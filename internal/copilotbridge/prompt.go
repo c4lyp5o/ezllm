@@ -21,8 +21,11 @@ type Request struct {
 	// ParallelTools is parallel_tool_calls, sent as
 	// inference.allowMultipleToolCalls when the client set it.
 	ParallelTools *bool
-	Stream        bool
-	IncludeUsage  bool
+	// MaxOutputTokens is max_completion_tokens, or max_tokens without it; 0
+	// when the client set neither. Only the channel can honour it.
+	MaxOutputTokens int
+	Stream          bool
+	IncludeUsage    bool
 	// Prompt is system + transcript, for the `copilot -p` fallback.
 	Prompt string
 	// System and Transcript are the two halves separately, for the channel, which
@@ -110,10 +113,9 @@ func ParseRequest(body []byte) (Request, error) {
 	if choice.Required || choice.Name != "" {
 		return Request{}, Unsupported{Code: "chat_tools_unsupported", Msg: "forced tool choices are not supported on this Copilot hop"}
 	}
-	for _, limit := range []json.RawMessage{in.MaxTokens, in.MaxCompletionTokens} {
-		if len(limit) > 0 && strings.TrimSpace(string(limit)) != "null" {
-			return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "output token limits are not supported on this Copilot hop"}
-		}
+	limit, err := outputLimit(in.MaxCompletionTokens, in.MaxTokens)
+	if err != nil {
+		return Request{}, err
 	}
 	if len(in.Functions) > 0 && string(in.Functions) != "null" && string(in.Functions) != "[]" {
 		return Request{}, Unsupported{Code: "chat_tools_unsupported",
@@ -136,7 +138,7 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "reasoning_effort " + effort + " must be none, minimal, low, medium, high, xhigh or max"}
 	}
 
-	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls}
+	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls, MaxOutputTokens: limit}
 	if in.StreamOptions != nil {
 		req.IncludeUsage = in.StreamOptions.IncludeUsage
 	}
@@ -194,4 +196,20 @@ func ParseRequest(body []byte) (Request, error) {
 	req.SystemLen = len(sysText)
 	req.Turns = len(turns)
 	return req, nil
+}
+
+// outputLimit is the first limit set, max_completion_tokens before the older
+// max_tokens, as positive integers the way the Chat Completions API takes them.
+func outputLimit(fields ...json.RawMessage) (int, error) {
+	for _, raw := range fields {
+		if s := strings.TrimSpace(string(raw)); s == "" || s == "null" {
+			continue
+		}
+		var n int
+		if err := json.Unmarshal(raw, &n); err != nil || n < 1 {
+			return 0, Unsupported{Code: "invalid_request", Msg: "max_tokens and max_completion_tokens must be positive integers"}
+		}
+		return n, nil
+	}
+	return 0, nil
 }

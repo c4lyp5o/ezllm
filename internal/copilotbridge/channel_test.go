@@ -693,3 +693,33 @@ func TestProtocolsOutsideTheMeasuredRangeAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// An output limit becomes the session's max_output_tokens. Protocol 3 has no
+// documented place for it, so there it is refused before any session exists.
+func TestOutputLimitReachesTheSessionOnProtocol4Only(t *testing.T) {
+	turn := channelTurn()
+	turn.MaxOutputTokens = 900
+	f := &fakeCLI{events: []string{`{"type":"assistant.message","data":{"content":"x"}}`, evIdle}}
+	if _, err := f.drive(t, turn, nil); err != nil {
+		t.Fatal(err)
+	}
+	var create struct {
+		Inference struct {
+			Capabilities struct {
+				Limits map[string]int `json:"limits"`
+			} `json:"capabilities"`
+		} `json:"inference"`
+	}
+	if err := json.Unmarshal(f.params["session.create"], &create); err != nil || create.Inference.Capabilities.Limits["max_output_tokens"] != 900 {
+		t.Fatalf("session.create = %s (%v)", f.params["session.create"], err)
+	}
+	if _, set := sessionConfig(channelTurn())["capabilities"]; set {
+		t.Error("no limit asked, yet the session got one")
+	}
+	old := &fakeCLI{protocol: 3, events: f.events}
+	_, err := old.drive(t, turn, nil)
+	var typed *Failure
+	if !errors.As(err, &typed) || typed.Code != "chat_parameter_unsupported" || !typed.BeforeInference || old.called("session.create") {
+		t.Fatalf("protocol 3: %v, session created: %v", err, old.called("session.create"))
+	}
+}

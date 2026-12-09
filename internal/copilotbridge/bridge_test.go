@@ -106,16 +106,17 @@ func TestParseRequestFlattensHistoryAndSystem(t *testing.T) {
 
 func TestParseRequestRefusesWhatTheCLICannotCarry(t *testing.T) {
 	cases := map[string]struct{ body, code string }{
-		"non-function tool":     {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom","custom":{"name":"f"}}]}`, "chat_tools_unsupported"},
-		"duplicate tool":        {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}]}`, "invalid_request"},
-		"choice not listed":     {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":{"type":"function","function":{"name":"g"}}}`, "invalid_request"},
-		"legacy functions":      {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
-		"max tokens":            {`{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"max completion tokens": {`{"model":"m","max_completion_tokens":10,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"n>1":                   {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"json format":           {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
-		"image part":            {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
-		"no user turn":          {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
+		"non-function tool": {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"custom","custom":{"name":"f"}}]}`, "chat_tools_unsupported"},
+		"duplicate tool":    {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}]}`, "invalid_request"},
+		"choice not listed": {`{"model":"m","messages":[{"role":"user","content":"x"}],"tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":{"type":"function","function":{"name":"g"}}}`, "invalid_request"},
+		"legacy functions":  {`{"model":"m","messages":[{"role":"user","content":"x"}],"functions":[{"name":"f"}]}`, "chat_tools_unsupported"},
+		"zero max tokens":   {`{"model":"m","max_tokens":0,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"string limit":      {`{"model":"m","max_completion_tokens":"10","messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"fractional limit":  {`{"model":"m","max_completion_tokens":1.5,"messages":[{"role":"user","content":"x"}]}`, "invalid_request"},
+		"n>1":               {`{"model":"m","n":2,"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"json format":       {`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`, "chat_parameter_unsupported"},
+		"image part":        {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:x"}}]}]}`, "invalid_request"},
+		"no user turn":      {`{"model":"m","messages":[{"role":"system","content":"x"}]}`, "invalid_request"},
 	}
 	for name, tc := range cases {
 		_, err := ParseRequest([]byte(tc.body))
@@ -507,6 +508,31 @@ func TestPlainChatFallsBackToPWhenTheChannelIsRefused(t *testing.T) {
 	rec := postChat(s, `{"model":"auto","messages":[{"role":"user","content":"x"}],`+weatherTools+`}`)
 	if rec.Code != http.StatusBadRequest || plain != 2 {
 		t.Errorf("tools: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+	// Nor can it cap the reply: falling back would drop the client's limit.
+	rec = postChat(s, `{"model":"auto","max_tokens":50,"messages":[{"role":"user","content":"x"}]}`)
+	if rec.Code != http.StatusBadRequest || plain != 2 {
+		t.Errorf("limit: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
+	}
+}
+
+func TestOutputLimitsReachTheChannel(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}}}
+	cases := map[string]int{
+		`"max_tokens":300`:                               300,
+		`"max_completion_tokens":200`:                    200,
+		`"max_completion_tokens":200,"max_tokens":300`:   200, // the newer field wins
+		`"max_completion_tokens":null,"max_tokens":300`:  300,
+		`"max_completion_tokens":null,"max_tokens":null`: 0,
+	}
+	for fields, want := range cases {
+		rec := postChat(s, `{"model":"auto",`+fields+`,"messages":[{"role":"user","content":"x"}]}`)
+		if rec.Code != http.StatusOK || turn.MaxOutputTokens != want {
+			t.Errorf("%s: %d, limit %d, want %d", fields, rec.Code, turn.MaxOutputTokens, want)
+		}
 	}
 }
 

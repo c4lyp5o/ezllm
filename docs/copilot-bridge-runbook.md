@@ -88,8 +88,12 @@ request time:
   decides which levels it takes; an unknown word is a 400. Measured on CLI 1.0.121 with
   `claude-haiku-5.5`: `low` answered with 0 reasoning tokens, `xhigh` with 190.
   `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
-- Output token limits are refused so another hop can enforce them. No
-  `response_format`, `n>1` or logprobs.
+- `max_completion_tokens` (or `max_tokens`) caps the reply. It is the session's
+  `inference.capabilities.limits.max_output_tokens`, which the CLI sends upstream as
+  `max_tokens` (otherwise the model's 128000). A limited request never falls back to
+  `-p`, which cannot cap a reply, and a protocol 3 channel answers 400
+  `chat_parameter_unsupported` so the router takes it elsewhere. No `response_format`,
+  `n>1` or logprobs.
 - History is FLATTENED into one prompt. The caller's system text replaces the
   CLI's system message (on the `-p` fallback it is flattened too, behind the CLI's
   own scaffolding).

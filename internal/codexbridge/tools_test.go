@@ -34,13 +34,41 @@ func firstMap(v []any) (map[string]any, bool) {
 // A text request keeps the full lockdown: no code-mode host, no direct tool
 // namespace, the catalog's truncation untouched.
 func TestLockdownArgsChangeOnlyForToolRequests(t *testing.T) {
-	text := strings.Join(LockdownArgs(false), " ")
+	text := strings.Join(LockdownArgs(false, ""), " ")
 	if !strings.Contains(text, "--disable code_mode_host") || strings.Contains(text, "direct_only_tool_namespaces") || strings.Contains(text, "tool_output_token_limit") {
 		t.Fatalf("text-request args = %s", text)
 	}
-	tools := strings.Join(LockdownArgs(true), " ")
+	tools := strings.Join(LockdownArgs(true, ""), " ")
 	if strings.Contains(tools, "--disable code_mode_host") || !strings.Contains(tools, `direct_only_tool_namespaces=["client"]`) || !strings.Contains(tools, "tool_output_token_limit=1000000") {
 		t.Fatalf("tool-request args = %s", tools)
+	}
+	// with a parity catalog there is no code mode at all: the host stays off
+	// and the client's tools need no direct-only namespace
+	parity := strings.Join(LockdownArgs(true, "/home/codex/codex-parity-catalog.json"), " ")
+	if !strings.Contains(parity, "--disable code_mode_host") || strings.Contains(parity, "direct_only_tool_namespaces") ||
+		!strings.Contains(parity, "tool_output_token_limit=1000000") || !strings.Contains(parity, `model_catalog_json="/home/codex/codex-parity-catalog.json"`) {
+		t.Fatalf("parity tool-request args = %s", parity)
+	}
+	for _, args := range [][]string{LockdownArgs(false, ""), LockdownArgs(true, "x")} {
+		joined := strings.Join(args, " ")
+		for _, kv := range QuietContext {
+			if !strings.Contains(joined, "-c "+kv) {
+				t.Fatalf("args lack %s: %s", kv, joined)
+			}
+		}
+	}
+}
+
+// A parity turn declares the client's tools as the plain functions an API
+// call sends; a code-mode turn keeps them in the direct-only namespace.
+func TestParityToolsArePlainFunctions(t *testing.T) {
+	specs := dynamicTools([]ToolSpec{{Name: "get_weather", Description: "Weather.", Parameters: json.RawMessage(`{"type":"object"}`)}}, true)
+	if len(specs) != 1 || specs[0]["type"] != "function" || specs[0]["name"] != "get_weather" {
+		t.Fatalf("plain specs = %v", specs)
+	}
+	ns := dynamicTools([]ToolSpec{{Name: "get_weather"}}, false)
+	if len(ns) != 1 || ns[0]["type"] != "namespace" || ns[0]["name"] != ToolNamespace {
+		t.Fatalf("namespace specs = %v", ns)
 	}
 }
 

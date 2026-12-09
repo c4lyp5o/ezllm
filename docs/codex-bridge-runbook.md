@@ -33,15 +33,20 @@ runs, but **client tools are switched off** and every request that carries
 
 ### Why
 
-Codex calls a client tool only from inside its JavaScript tool (`exec`), so the bridge
-has to leave that tool's runtime on. The runtime has no file system, network or process
-access, but Codex also exposes its own `apply_patch` (file-writing) tool inside it, and no
-setting removes it. Landlock makes sure that tool cannot write outside the request's own
-folder, as a **kernel guarantee** instead of a promise from Codex's code. With client tools off, `exec` is disabled and
-`apply_patch` is unreachable, so the guarantee holds without Landlock.
+Turns run with the bridge's [parity catalog](#parity-with-a-direct-api-call): the model
+gets the client's tools as plain functions and no Codex tool at all, neither `exec` nor
+`apply_patch`. When the bridge cannot write that catalog it falls back to Codex's own,
+which runs every model code-mode-only. A client tool is then reachable only from inside
+Codex's JavaScript tool (`exec`), so the bridge has to leave that tool's runtime on. The
+runtime has no file system, network or process access, but Codex also exposes its own
+`apply_patch` (file-writing) tool inside it, and no setting removes it. Landlock makes
+sure that tool cannot write outside the request's own folder, as a **kernel guarantee**
+instead of a promise from Codex's code, which is why client tools still need Landlock.
+With client tools off, `exec` is disabled and `apply_patch` is unreachable, so the
+guarantee holds without Landlock.
 Measurements: [design](design/codex-subscription-design.md) §2.5 and §2.12.
 When Landlock is available, **every** Codex child runs inside it, text-only
-requests included; tools additionally leave the code-mode runtime on, as a fallback route to them.
+requests included; on the fallback, tool requests also leave the code-mode runtime on.
 
 ### What works where
 
@@ -69,20 +74,21 @@ Neither command proves the **container** may use it — Docker's seccomp profile
 can block the Landlock syscalls even when the kernel has them. The bridge's own
 answer is authoritative: it tries Landlock at boot and reports the result.
 
-Its start line has `landlock=…` and `client_tools=…`:
+Its start line has `landlock=…`, `client_tools=…` and `parity_catalog=…`:
 
 ```sh
 docker logs ezllm | grep -i "codex bridge"
 ```
 
 The dashboard preset shows bridge status. The loopback bridge `GET /status`
-also carries the same two fields; it is reachable only from the ezllm network
+also carries the same fields; it is reachable only from the ezllm network
 namespace, and the distroless container has no shell or curl:
 
 | field | values |
 | --- | --- |
 | `landlock` | `available (ABI <n>)` · `unavailable: <reason from the kernel>` |
 | `client_tools` | `enabled` · `disabled (no Landlock)` · `disabled (code-mode host missing)` |
+| `parity_catalog` | `true` · `false`: at boot the bridge could not write its [parity catalog](#parity-with-a-direct-api-call), so turns carry Codex's own context |
 
 ### What a client sees when tools are off
 
@@ -127,18 +133,18 @@ usable escalation path. Operations outside the workspace fail.
 Writable mode does not enable Codex's native shell, grant access to the client's
 workspace, or remove the outer Landlock domain. Client tools execute in the
 calling application. Their filesystem permissions are independent of the Codex
-child's sandbox: the client's tools read and write on the client's own machine. The bridge adds this
-context to tool-bearing requests so the model attempts caller tools instead of
-inferring a caller-side denial from its local sandbox. Actual caller
-tool failures and approval requirements still apply. This is instruction
-steering, not a guarantee of model behavior or a grant of filesystem access.
+child's sandbox: the client's tools read and write on the client's own machine.
 
-Caller-tool guidance also treats environment checks, repository
-inspection, plans and progress reports as intermediate steps of an implementation
-request. Codex is instructed to continue authorized implementation and appropriate
-verification, stopping for completion, a user pause or a concrete blocker needing
-user input. This is model guidance, not an enforced completion guarantee or an
-automatic continuation loop. No additional environment flag is required.
+With the parity catalog the model never hears of this workspace: the child sends no
+environment or permissions block, and the bridge adds nothing to the client's
+instructions, as with a direct API call. On the fallback (Codex's own catalog) the
+child describes its sandbox to the model, so the bridge adds context to tool-bearing
+requests: the model should attempt caller tools instead of inferring a caller-side
+denial from its local sandbox. That guidance also treats environment checks,
+repository inspection, plans and progress reports as intermediate steps of an
+implementation request, to continue until completion, a user pause or a concrete
+blocker. Actual caller tool failures and approval requirements still apply. This is
+instruction steering, not a guarantee of model behavior or a grant of filesystem access.
 
 ### Model choice for long caller-tool tasks
 
@@ -152,15 +158,19 @@ history, tools and prompt) through this bridge on the ChatGPT subscription:
   CRUD, lint and build verified). `gpt-6-astra` finished in 57 requests.
 
 The stopping is a model trait, not a bridge fault: the same bridge path, code
-mode and caller guidance sustained long runs with sol and astra. Terra's
+mode and caller guidance sustained long runs with sol and astra. These runs predate
+the parity catalog, which sends neither code mode nor the guidance: how long a model
+keeps going now depends on the client's own prompt, as with a direct API call. Terra's
 subscription default effort is `low`; the bridge forwards the client's
 `reasoning_effort` unchanged. For long autonomous caller-tool work, route to
 `gpt-6.1-sol` (or `gpt-6-astra`); longer runs consume more subscription quota.
-The catalog runs every model code-mode-only. The bridge declares caller tools as one
-`client` namespace and lists it in `features.code_mode.direct_only_tool_namespaces`, so
-the model calls them directly. Code mode stays on for tool requests: measured on 0.174.0,
-a CLI that ignored the direct-only setting with code mode off left the model with no tools
-("the read-file tool is unavailable").
+With the parity catalog, caller tools are plain functions and code mode is off. On the
+fallback, Codex's catalog runs every model code-mode-only: the bridge declares caller
+tools as one `client` namespace and lists it in
+`features.code_mode.direct_only_tool_namespaces`, so the model calls them directly, and
+code mode stays on for tool requests. Measured on 0.174.0, a CLI that ignored the
+direct-only setting with code mode off left the model with no tools ("the read-file tool
+is unavailable").
 
 ### Zero-token steps and usage attribution
 
@@ -241,15 +251,17 @@ Every setting: [environment.md](environment.md).
 
 Send ordinary OpenAI `tools`. What happens behind the bridge:
 
-1. The client's function tools are declared to Codex as dynamic tools, in one
-   namespace named `client` that is a direct model tool. The model calls them by
-   their own names, as ordinary function calls. Should a CLI ignore the
-   direct-only setting, the model reaches them from code-mode JavaScript
-   instead (`await tools.get_weather({city: "KL"})`), which runs in a V8 isolate
-   with no file system, network or process access, inside the Landlock domain.
+1. The client's function tools are declared to Codex as dynamic tools: plain
+   functions, which the model calls by their own names, as with a direct API
+   call. On the fallback they are one namespace named `client` that is a direct
+   model tool; should a CLI ignore the direct-only setting, the model reaches
+   them from code-mode JavaScript instead (`await tools.get_weather({city: "KL"})`),
+   which runs in a V8 isolate with no file system, network or process access,
+   inside the Landlock domain.
 2. Each call comes back to the client as a normal `tool_calls` entry,
-   `finish_reason: "tool_calls"`. Calls the model makes together arrive together
-   in one response.
+   `finish_reason: "tool_calls"`. The model may make several calls in one reply,
+   as the API allows by default (`parallel_tool_calls: true`); calls it makes
+   together arrive together in one response.
 3. **Continuation:** the Codex child stays alive with the turn paused on the
    pending calls. Your next request — the usual one carrying the `tool` messages,
    matched by `tool_call_id` — answers those calls, and the **same turn
@@ -286,6 +298,7 @@ Mappings and limits:
 | `tool_choice: "auto"` | default |
 | `tool_choice: "none"` | no tools declared |
 | `tool_choice: "required"` / `{function: {name}}` | an instruction to call (Codex has no forced choice; best effort) |
+| `parallel_tool_calls` (default `true`) | sent as `true`: several calls may come in one reply |
 | `parallel_tool_calls: false` | an instruction to call one at a time (best effort) |
 | legacy `functions` | 400 — send `tools` |
 
@@ -300,9 +313,12 @@ whole turn. The sum is exact; the split between the two requests is not.
 | --- | --- |
 | `response_format: {type: "json_schema", json_schema: {schema}}` | the schema constrains the final message (`turn/start outputSchema`; `--output-schema` on the exec fallback) |
 | `response_format: {type: "json_object"}` | an instruction to answer with one JSON object — no schema exists to enforce |
-| `reasoning_effort` (or `reasoning.effort`) | the child's `model_reasoning_effort`, and the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does |
-| `verbosity`: `low` · `medium` · `high` | the child's `model_verbosity`; without it the catalog default (`low`) applies; any other value → 400 |
-| `reasoning.summary`: `auto` (default) · `concise` · `detailed` · `none` | Codex's reasoning summaries stream as `reasoning_content` (chat delta and message), before the answer |
+| `reasoning_effort` (or `reasoning.effort`) | the child's `model_reasoning_effort`, and the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does; without it `medium`, the API's default |
+| `verbosity`: `low` · `medium` · `high` | the child's `model_verbosity`; without it `medium`, the API's default; any other value → 400 |
+| `reasoning.summary`: `auto` · `concise` · `detailed` · `none` | Codex's reasoning summaries stream as `reasoning_content` (chat delta and message), before the answer. Without it the bridge asks for none: Chat Completions returns no reasoning text |
+
+On the fallback (Codex's own catalog), a request without effort or verbosity gets the
+catalog's defaults instead: `low` verbosity, and `low` effort for some models.
 
 Effort is set as config because Codex 0.174.0 does not apply `turn/start`'s
 effort on its own. Measured with `gpt-6-luna` at `high`: effort only on the turn
@@ -315,6 +331,52 @@ prompt at low effort produces none. `max_tokens`, `temperature`, `top_p` and
 
 There is no `/v1/responses` surface: Responses clients reach this account
 through ezllm's router translation, like any other Chat Completions account.
+
+## Parity with a direct API call
+
+A request through the bridge reaches the model as a direct API call would: the
+client's messages and tools, and nothing Codex adds. Measured on 0.174.0 with
+`gpt-6-luna`, the system prompt "Be brief." and the message "Reply with exactly: ok"
+cost 18 input tokens, and the request the CLI sent held those two messages and
+nothing else. Before, the same request cost 5,164.
+
+How the bridge gets there:
+
+1. **Quiet context.** Every child runs with settings that drop what Codex adds to
+   a turn: the skills catalog, multi-agent instructions and tools, the environment
+   block (the child's folder, shell and date), the permissions, apps and
+   collaboration-mode blocks, memories and `request_user_input` (`QuietContext` in
+   `internal/codexbridge/runner.go`). The CLI ignores a setting it does not know: a
+   release that renames one brings its block back, which makes the plain turn of
+   `bridge-check codex --live` grow, and past 100 input tokens qualification fails.
+2. **Parity catalog.** Model turns run with a copy of Codex's model catalog
+   (`CODEX_HOME/models_cache.json`, copied to `CODEX_HOME/codex-parity-catalog.json`)
+   through `model_catalog_json`. The copy drops code mode, `apply_patch` and the
+   experimental tools; turns off the compact request format, which without code
+   mode's tools sent the system prompt twice (a 2,649-token prompt cost 5,297) and
+   always sent `parallel_tool_calls: false`;
+   and takes the API's defaults for verbosity and effort, `medium`. The bridge
+   rewrites the copy whenever Codex refreshes its catalog, so new models appear.
+3. **Instructions as sent.** The client's system and developer messages are the
+   instructions, unchanged. Without one the model gets none.
+
+`parity_catalog: false` on the start line or in `/status` means the copy could not be
+written at boot: no catalog cache yet, or one this version cannot read. Turns then run
+with Codex's own catalog, code mode and the guidance described under
+[Writable request workspace](#writable-request-workspace). `ezllm bridge-check codex
+--live` refuses a CLI whose plain turn costs more than 100 input tokens, or for which
+no copy can be written.
+
+What still differs from the API:
+
+| API | through the bridge |
+| --- | --- |
+| `max_tokens`, `max_completion_tokens` | ignored: Codex has no output limit setting |
+| `tool_choice: "required"` or a named function | an instruction (best effort) |
+| `parallel_tool_calls: false` | an instruction (best effort) |
+| `n` other than 1 | 400 |
+| `temperature`, `top_p`, `stop`, `logprobs` | ignored |
+| `prompt_cache_key` | ignored: the cache template's key applies |
 
 ## Plan windows on the provider card
 

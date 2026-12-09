@@ -23,7 +23,10 @@ type Request struct {
 	Effort         string
 	// Verbosity is the client's verbosity (low, medium or high), set as the
 	// child's model_verbosity; empty keeps the catalog default.
-	Verbosity    string
+	Verbosity string
+	// Instructions are the client's system and developer text, plus the notes
+	// that stand in for API features Codex lacks (tool_choice, JSON mode). It
+	// may be empty: instructions() decides what the child receives.
 	Instructions string
 	Input        []UserInput
 
@@ -38,8 +41,10 @@ type Request struct {
 	// OutputSchema constrains the final message (response_format json_schema →
 	// turn/start outputSchema, stage 3).
 	OutputSchema json.RawMessage
-	// Summary is the reasoning-summary mode: auto (default), concise,
-	// detailed or none. Summaries reach the client as reasoning_content.
+	// Summary is the reasoning-summary mode the client asked for: auto,
+	// concise, detailed or none; empty asks for none, as the API returns no
+	// reasoning text unless asked. Summaries reach the client as
+	// reasoning_content.
 	Summary string
 }
 
@@ -73,11 +78,17 @@ type Unsupported struct {
 func (u Unsupported) Error() string { return "codex-bridge: " + u.Msg }
 
 // DefaultInstructions replace Codex's agentic coding prompt when the client
-// sends no system message: measured, Codex's own instructions cost ~5k tokens
-// and steer toward tools that are switched off here (§2.4).
+// sends no system message and the child runs with the CLI's own catalog:
+// measured, Codex's own instructions cost ~5k tokens and steer toward tools
+// that are switched off here (§2.4). A ParityCatalog child is given the
+// client's instructions as they are, empty included: measured on 0.174.0, an
+// empty baseInstructions sends no instructions at all, as an API call
+// without a system message.
 const DefaultInstructions = "You are a helpful assistant."
 
-// ClientToolsNote is appended when the caller supplies tools. The Codex child
+// ClientToolsNote is appended when the caller supplies tools and the child runs
+// with the CLI's own catalog. A ParityCatalog child carries no environment
+// block, so it never sees the scratch directory this note warns about. The Codex child
 // runs in a private scratch directory (/tmp/codex-bridge-*/cwd) and says so in
 // its context; a Codex model then habitually passes that directory as the
 // working directory of the caller's shell tool, which `cd`s into a path that
@@ -190,7 +201,7 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
 	}
 
-	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: normalizeEffort(cr.ReasoningEffort), Summary: "auto"}
+	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: normalizeEffort(cr.ReasoningEffort)}
 	if cr.Reasoning != nil {
 		// The Responses-style reasoning object some chat clients send.
 		if cr.Reasoning.Summary != "" {
@@ -201,7 +212,7 @@ func ParseRequest(body []byte) (Request, error) {
 		}
 	}
 	switch req.Summary {
-	case "auto", "concise", "detailed", "none":
+	case "", "auto", "concise", "detailed", "none":
 	default:
 		return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("reasoning.summary %q must be auto, concise, detailed or none", req.Summary)}
 	}
@@ -239,14 +250,8 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "the last message must be from the user or a tool result"}
 	}
 	req.Instructions = strings.Join(system, "\n\n")
-	if req.Instructions == "" {
-		req.Instructions = DefaultInstructions
-	}
 	if err := parseTools(&req, cr); err != nil {
 		return Request{}, err
-	}
-	if len(req.Tools) > 0 {
-		req.Instructions += "\n\n" + ClientToolsNote
 	}
 	if rf := cr.ResponseFormat; rf != nil {
 		switch rf.Type {
@@ -259,7 +264,7 @@ func ParseRequest(body []byte) (Request, error) {
 		case "json_object":
 			// No schema to constrain with: an instruction, as with OpenAI's own
 			// JSON mode, which also requires the prompt to ask for JSON.
-			req.Instructions += "\n\nRespond with a single valid JSON object and nothing else."
+			req.addNote("Respond with a single valid JSON object and nothing else.")
 		default:
 			return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("response_format type %q is not supported", rf.Type)}
 		}
@@ -340,16 +345,44 @@ func parseTools(req *Request, cr chatRequest) error {
 	}
 	switch {
 	case choice == "required":
-		req.Instructions += "\n\nYou must call at least one of the provided tools before you answer."
+		req.addNote("You must call at least one of the provided tools before you answer.")
 	case strings.HasPrefix(choice, "function:"):
-		req.Instructions += "\n\nYou must call the tool " + strings.TrimPrefix(choice, "function:") + " before you answer."
+		req.addNote("You must call the tool " + strings.TrimPrefix(choice, "function:") + " before you answer.")
 	case choice != "auto":
 		return Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("tool_choice %q is not supported", choice)}
 	}
 	if cr.ParallelTools != nil && !*cr.ParallelTools {
-		req.Instructions += "\n\nCall at most one tool at a time."
+		req.addNote("Call at most one tool at a time.")
 	}
 	return nil
+}
+
+// addNote appends an instruction that stands in for an API feature Codex
+// lacks.
+func (r *Request) addNote(note string) {
+	if r.Instructions == "" {
+		r.Instructions = note
+		return
+	}
+	r.Instructions += "\n\n" + note
+}
+
+// instructions are what the child receives as baseInstructions. A
+// ParityCatalog child (parity) gets the client's instructions as they are.
+// One on the CLI's own catalog needs DefaultInstructions in place of none,
+// and ClientToolsNote with tools.
+func (r Request) instructions(parity bool) string {
+	if parity {
+		return r.Instructions
+	}
+	text := r.Instructions
+	if text == "" {
+		text = DefaultInstructions
+	}
+	if len(r.Tools) > 0 {
+		text += "\n\n" + ClientToolsNote
+	}
+	return text
 }
 
 // normalizeEffort maps OpenAI's effort words onto Codex's. Codex has no

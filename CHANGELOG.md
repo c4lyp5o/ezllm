@@ -4,10 +4,21 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
-- **ChatGPT models call your tools directly.** The Codex catalog runs every model in code
-  mode, which hid caller tools inside a JavaScript tool. The bridge now declares them as
-  one `client` namespace that Codex keeps as direct model tools, so each call is an
-  ordinary function call. Code mode stays on as a fallback.
+- **ChatGPT turns carry only what you send.** Codex added about 5,000 tokens to every
+  turn: a skills catalog, multi-agent instructions and tools, a description of its own
+  folder and sandbox, and a code-mode tool that hid your tools inside JavaScript. The
+  bridge now turns all of that off and runs turns with a cleaned copy of Codex's model
+  catalog, so the model gets your messages and tools as a direct API call would: 18
+  input tokens for a two-line request, down from 5,164. Your tools are plain functions,
+  and the model can call several in one reply. `parity_catalog` on the bridge's start
+  line and `/status` shows it is on; `bridge-check codex --live` refuses a CLI that adds
+  context back.
+- **Changed: ChatGPT requests get the API's defaults and nothing the bridge adds.**
+  Without `verbosity` or `reasoning_effort` a request now runs at `medium`, not the
+  catalog's `low`, and without `reasoning.summary` it gets no reasoning text, not
+  `auto`. The bridge no longer adds "You are a helpful assistant." when you send no
+  system message, nor its notes on where tools run and on finishing long tasks to tool
+  requests. If your client relied on them, put them in your system prompt.
 - **Long tool results reach ChatGPT models whole.** Codex cut each tool result to 10,000
   tokens by dropping its middle, without telling the model, so a long file read could
   get a confident wrong answer. Results now pass whole, as with a direct API call.

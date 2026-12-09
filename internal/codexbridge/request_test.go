@@ -20,10 +20,13 @@ func TestParseRequestSingleTurnPassesThrough(t *testing.T) {
 	}
 }
 
+// Without a system message, a parity child gets no instructions, as an API call
+// would; a child on the CLI's own catalog gets the minimal ones in place of
+// Codex's agentic prompt.
 func TestParseRequestWithoutSystemUsesTheMinimalInstructions(t *testing.T) {
 	req, err := ParseRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
-	if err != nil || req.Instructions != DefaultInstructions {
-		t.Fatalf("instructions = %q err = %v", req.Instructions, err)
+	if err != nil || req.Instructions != "" || req.instructions(true) != "" || req.instructions(false) != DefaultInstructions {
+		t.Fatalf("instructions = %q / parity %q / own catalog %q, err = %v", req.Instructions, req.instructions(true), req.instructions(false), err)
 	}
 }
 
@@ -167,15 +170,20 @@ func TestParseRequestContinuation(t *testing.T) {
 // The Codex child lives in a private scratch dir the caller's machine does not
 // have. A model that passes it as the shell tool's workdir gets exit 126 and
 // concludes it has no shell (measured 2026-11-05), so tool requests carry a note
-// saying where the tools actually run. Plain chat must not change.
+// saying where the tools actually run. Plain chat must not change. A parity
+// child sees no scratch directory (QuietContext), so it gets the client's
+// instructions alone.
 func TestToolRequestsCarryTheWhereToolsRunNote(t *testing.T) {
 	with, err := ParseRequest([]byte(`{"model":"m","tools":[{"type":"function","function":{"name":"terminal"}}],
 		"messages":[{"role":"system","content":"Be terse."},{"role":"user","content":"x"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(with.Instructions, "Be terse.") || !strings.HasSuffix(with.Instructions, ClientToolsNote) {
-		t.Errorf("instructions = %q", with.Instructions)
+	if got := with.instructions(false); !strings.HasPrefix(got, "Be terse.") || !strings.HasSuffix(got, ClientToolsNote) {
+		t.Errorf("instructions = %q", got)
+	}
+	if got := with.instructions(true); got != "Be terse." {
+		t.Errorf("parity instructions = %q, want the client's alone", got)
 	}
 	for _, want := range []string{"caller's machine", "never pass it", "private scratch space", "stale saved working directory", "failing cd runs first", "set to a directory that always exists", "without repeatedly asking for permission", "respect any caller-side approval requirements"} {
 		if !strings.Contains(ClientToolsNote, want) {
@@ -203,7 +211,7 @@ func TestClientToolInstructionsSeparateCallerWorkspacePermissions(t *testing.T) 
 		"Determine access from the caller tool's actual result",
 		"Resolve `~` using the caller's environment",
 	} {
-		if !strings.Contains(req.Instructions, want) {
+		if !strings.Contains(req.instructions(false), want) {
 			t.Errorf("tool request instructions lack %q", want)
 		}
 	}

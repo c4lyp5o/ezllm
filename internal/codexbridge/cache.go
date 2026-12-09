@@ -52,12 +52,15 @@ func (r *Runner) CacheHits() uint64 {
 func (r *Runner) templateKey(req Request) ([32]byte, bool) {
 	// Canonical JSON preserves tool ordering and number precision, while ignoring
 	// whitespace and object-key order. Input is intentionally absent.
+	// Parity marks a ParityCatalog template: its child, instructions and tool
+	// declaration differ from one made with the CLI's own catalog.
 	raw, err := json.Marshal(struct {
 		Model, Instructions, Effort, Verbosity, Summary string
 		Tools                                           []ToolSpec
 		Schema                                          json.RawMessage
 		Binary                                          string
-	}{req.Model, req.Instructions, req.Effort, req.Verbosity, req.Summary, req.Tools, req.OutputSchema, binaryIdentity(r.Bin)})
+		Parity                                          bool
+	}{req.Model, req.Instructions, req.Effort, req.Verbosity, req.Summary, req.Tools, req.OutputSchema, binaryIdentity(r.Bin), r.Catalog.Path() != ""})
 	if err != nil || len(raw) > 1<<20 {
 		return [32]byte{}, false
 	}

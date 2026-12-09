@@ -506,7 +506,8 @@ func liveCodex(ctx context.Context, bin, home string, pre codexbridge.Preflight,
 	}
 	tools := decideCodexTools(helper, bin)
 	r := &codexbridge.Runner{Bin: bin, CodexHome: home, Timeout: liveTurnTimeout, MaxConcurrent: 1,
-		Version: server.Version, Channel: pre.Channel, Sandbox: tools.sandbox, ForkCache: pre.Cache.Enabled, NativeHistory: pre.NativeHistory}
+		Version: server.Version, Channel: pre.Channel, Sandbox: tools.sandbox, ForkCache: pre.Cache.Enabled, NativeHistory: pre.NativeHistory,
+		Catalog: codexbridge.NewParityCatalog(home, nil)}
 	// Drain retained parents too: cleanup is part of cache qualification.
 	defer func() {
 		r.Shutdown()
@@ -518,6 +519,14 @@ func liveCodex(ctx context.Context, bin, home string, pre codexbridge.Preflight,
 	plainReq := codexbridge.Request{Model: model, Instructions: codexbridge.DefaultInstructions, Input: []codexbridge.UserInput{{Type: "text", Text: livePrompt}}}
 	res, err := r.Run(ctx, plainReq, nil)
 	problems = appendIf(problems, judgeTurn("plain turn", err, res.Text, res.Usage.OutputTokens, "", ""))
+	// Parity: a turn carries what the client sent and nothing more. The first
+	// child refreshes the CLI's catalog cache, so a copy exists by now.
+	switch {
+	case r.Catalog.Path() == "":
+		problems = append(problems, "live parity: no parity catalog from "+filepath.Join(home, "models_cache.json")+"; turns would carry the CLI's own context")
+	case err == nil && res.Usage.InputTokens > codexbridge.ParityInputLimit:
+		problems = append(problems, fmt.Sprintf("live parity: the plain turn cost %d input tokens (limit %d); the CLI adds context the client did not send", res.Usage.InputTokens, codexbridge.ParityInputLimit))
+	}
 	if r.ForkCache && len(problems) == 0 {
 		res, err = r.Run(ctx, plainReq, nil)
 		problems = appendIf(problems, judgeTurn("cached fork", err, res.Text, res.Usage.OutputTokens, "", ""))

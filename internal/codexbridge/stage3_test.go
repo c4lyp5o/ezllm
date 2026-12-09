@@ -22,7 +22,8 @@ func TestParseRequestStructuredOutputAndSummary(t *testing.T) {
 		t.Fatalf("req = %+v", req)
 	}
 	plain, _ := ParseRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}]}`))
-	if plain.Summary != "auto" || plain.OutputSchema != nil {
+	// no summary unless asked: Chat Completions returns no reasoning text
+	if plain.Summary != "" || plain.OutputSchema != nil {
 		t.Fatalf("defaults: summary=%q schema=%s", plain.Summary, plain.OutputSchema)
 	}
 	jsonMode, _ := ParseRequest([]byte(`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`))

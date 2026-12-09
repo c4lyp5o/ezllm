@@ -159,6 +159,9 @@ func ParseRequest(body []byte) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
+	if format != nil && ignoresSchema(in.Model) {
+		return Request{}, Unsupported{Code: "chat_parameter_unsupported", Msg: "response_format json_schema is not supported for " + strings.TrimSpace(in.Model) + " on this Copilot hop"}
+	}
 
 	effort := in.ReasoningEffort
 	if effort == "" && in.Reasoning != nil {
@@ -265,6 +268,15 @@ func responseFormat(in *formatIn) (map[string]any, error) {
 		schema["strict"] = *js.Strict
 	}
 	return map[string]any{"type": "json_schema", "jsonSchema": schema}, nil
+}
+
+// ignoresSchema says whether a model's reply may ignore a json_schema: Gemini
+// models answered in free text, strict or not (measured live on CLI 1.0.123
+// with gemini-4-hydrogen), and auto may pick one. Refused, another hop can
+// hold the reply to the schema.
+func ignoresSchema(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return m == "auto" || strings.HasPrefix(m, "gemini-")
 }
 
 // outputLimit is the first limit set, max_completion_tokens before the older

@@ -109,7 +109,11 @@ request time:
 - `response_format` `json_schema` holds the reply to the schema. It is the turn's
   `responseFormat` on `session.send` (Claude's `output_config.format`), with `strict`
   as sent. Like a limit, it needs protocol 4 and never falls back to `-p`. The SDK has
-  no `json_object`, so that is refused, and so are `n>1` and logprobs.
+  no `json_object`, so that is refused, and so are `n>1` and logprobs. **Gemini models
+  ignore the schema:** they answered in free text, strict or not (measured live on CLI
+  1.0.123 with `gemini-4-hydrogen`). So a schema request for a Gemini model, or for
+  `auto`, which may pick one, is refused with 400 `chat_parameter_unsupported`, and
+  the router takes it elsewhere.
 - **History is native on CLI 1.0.116 and newer.** Earlier turns are imported into the
   session (`session.history.importConversation`) as real user, assistant, tool-call
   and tool-result messages, and the last user message is sent as written. The caller's

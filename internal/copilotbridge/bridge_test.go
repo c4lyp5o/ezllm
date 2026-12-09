@@ -496,7 +496,7 @@ func (e refusingExec) RunChannel(context.Context, ChannelTurn, func(string) erro
 func TestPlainChatFallsBackToPWhenTheChannelIsRefused(t *testing.T) {
 	var plain int
 	var prompt string
-	s := &Server{Runner: refusingExec{&plain, &prompt}, Token: "t", Models: []Model{{ID: "auto"}}}
+	s := &Server{Runner: refusingExec{&plain, &prompt}, Token: "t", Models: []Model{{ID: "auto"}, {ID: "claude-haiku-5.5"}}}
 	for _, stream := range []string{"false", "true"} {
 		rec := postChat(s, `{"model":"auto","stream":`+stream+`,"messages":[{"role":"system","content":"S"},{"role":"user","content":"x"}]}`)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "from -p") {
@@ -517,7 +517,7 @@ func TestPlainChatFallsBackToPWhenTheChannelIsRefused(t *testing.T) {
 		t.Errorf("limit: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
 	}
 	// Or hold it to a schema.
-	rec = postChat(s, `{"model":"auto","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+	rec = postChat(s, `{"model":"claude-haiku-5.5","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
 	if rec.Code != http.StatusBadRequest || plain != 2 {
 		t.Errorf("schema: %d %s, -p ran %d times", rec.Code, rec.Body, plain)
 	}
@@ -529,14 +529,14 @@ func TestJSONSchemaReachesTheChannel(t *testing.T) {
 	var plain, tools int
 	var turn ChannelTurn
 	var delta bool
-	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}}}
-	rec := postChat(s, `{"model":"auto","response_format":{"type":"json_schema","json_schema":{"name":"answer","description":"d","strict":false,"schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}}},"messages":[{"role":"user","content":"x"}]}`)
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}, {ID: "claude-haiku-5.5"}}}
+	rec := postChat(s, `{"model":"claude-haiku-5.5","response_format":{"type":"json_schema","json_schema":{"name":"answer","description":"d","strict":false,"schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}}},"messages":[{"role":"user","content":"x"}]}`)
 	got, _ := json.Marshal(turn.ResponseFormat)
 	want := `{"jsonSchema":{"description":"d","name":"answer","schema":{"type":"object","properties":{"ok":{"type":"boolean"}}},"strict":false},"type":"json_schema"}`
 	if rec.Code != http.StatusOK || string(got) != want {
 		t.Errorf("%d: format = %s\nwant %s", rec.Code, got, want)
 	}
-	postChat(s, `{"model":"auto","response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+	postChat(s, `{"model":"claude-haiku-5.5","response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
 	if got, _ := json.Marshal(turn.ResponseFormat); string(got) != `{"jsonSchema":{"name":"answer","schema":{"type":"object"}},"type":"json_schema"}` {
 		t.Errorf("without strict the provider decides, so none is sent: %s", got)
 	}
@@ -576,6 +576,28 @@ func TestVerbosityReachesTheChannel(t *testing.T) {
 	}
 	if rec := postChat(s, `{"model":"auto","verbosity":"loud","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "verbosity") {
 		t.Errorf("an undefined verbosity: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Gemini models answer in free text whatever the schema, and auto may pick one:
+// the request is refused with the 400 the router fails over on, so another hop
+// can hold the reply to the schema.
+func TestSchemasAreRefusedWhereTheReplyMayIgnoreThem(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	models := []Model{{ID: "auto"}, {ID: "gemini-4-hydrogen"}, {ID: "Gemini-4-Carbon"}, {ID: "gpt-6.1-terra"}, {ID: "mai-code-2"}, {ID: "claude-haiku-5.5"}}
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: models}
+	for _, m := range models {
+		turn = ChannelTurn{}
+		rec := postChat(s, `{"model":"`+m.ID+`","response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}},"messages":[{"role":"user","content":"x"}]}`)
+		refused := rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), `"code":"chat_parameter_unsupported"`)
+		if want := m.ID == "auto" || strings.HasPrefix(strings.ToLower(m.ID), "gemini-"); refused != want || (!want && turn.ResponseFormat == nil) {
+			t.Errorf("%s: %d %s, refused %v, want %v", m.ID, rec.Code, rec.Body, refused, want)
+		}
+	}
+	if rec := postChat(s, `{"model":"gemini-4-hydrogen","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusOK {
+		t.Errorf("gemini without a schema: %d %s", rec.Code, rec.Body)
 	}
 }
 

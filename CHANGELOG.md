@@ -95,7 +95,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Copilot subscription honours `reasoning_effort` and `parallel_tool_calls`.** They
   reach the Copilot session as its reasoning effort and multiple-tool-calls setting.
 - **Antigravity honours `reasoning_effort`.** It picks the listed model of that level,
-  so `gemini-4-hydrogen-medium` at `high` runs as `gemini-4-hydrogen-high`.
+  so `gemini-4-hydrogen-medium` at `high` runs as `gemini-4-hydrogen-high`. This holds
+  for requests with caller tools too.
 - **`verbosity` reaches ChatGPT models.** `low`, `medium` or `high` is now passed to
   Codex instead of dropped; any other value is refused.
 

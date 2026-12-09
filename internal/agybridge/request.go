@@ -109,6 +109,15 @@ type contentPart struct {
 	Text string `json:"text"`
 }
 
+// effort is the client's reasoning effort: reasoning_effort, or the
+// Responses-style reasoning object some chat clients send.
+func (cr chatRequest) effort() string {
+	if cr.ReasoningEffort == "" && cr.Reasoning != nil {
+		return cr.Reasoning.Effort
+	}
+	return cr.ReasoningEffort
+}
+
 func present(raw json.RawMessage) bool {
 	s := strings.TrimSpace(string(raw))
 	return s != "" && s != "null" && s != "[]"
@@ -143,10 +152,7 @@ func parseRequest(body []byte, enableTools bool) (Request, error) {
 		return Request{}, Unsupported{Code: "invalid_request", Msg: "messages must not be empty"}
 	}
 
-	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: cr.ReasoningEffort}
-	if req.Effort == "" && cr.Reasoning != nil {
-		req.Effort = cr.Reasoning.Effort // the Responses-style object some chat clients send
-	}
+	req := Request{Model: cr.Model, Stream: cr.Stream, Effort: cr.effort()}
 	if cr.StreamOptions != nil {
 		req.IncludeUsage = cr.StreamOptions.IncludeUsage
 	}

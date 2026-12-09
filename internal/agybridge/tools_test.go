@@ -482,8 +482,14 @@ func TestEffortPicksTheModelOfThatLevel(t *testing.T) {
 			t.Errorf("%s at %q = %s, want %s", tc.model, tc.effort, got, tc.want)
 		}
 	}
-	req, err := parseRequest([]byte(`{"model":"gemini-4-hydrogen-medium","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`), true)
-	if err != nil || req.Effort != "high" {
-		t.Fatalf("effort = %q, err %v", req.Effort, err)
+	for name, body := range map[string]string{
+		"text":             `{"model":"gemini-4-hydrogen-medium","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}`,
+		"tools":            `{"model":"gemini-4-hydrogen-medium","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]}`,
+		"reasoning object": `{"model":"gemini-4-hydrogen-medium","reasoning":{"effort":"high"},"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object"}}}]}`,
+	} {
+		req, err := parseRequest([]byte(body), true)
+		if err != nil || req.Effort != "high" {
+			t.Fatalf("%s: effort = %q, err %v", name, req.Effort, err)
+		}
 	}
 }

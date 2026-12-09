@@ -80,6 +80,9 @@ type ChannelTurn struct {
 	// parallel_tool_calls, as the SDK's inference options.
 	Effort        string
 	ParallelTools *bool
+	// Verbosity is the client's verbosity; empty sends the API's default,
+	// medium (sessionConfig).
+	Verbosity string
 	// MaxOutputTokens caps the reply when set, as the session's
 	// inference.capabilities.limits.max_output_tokens (protocol 4 only).
 	MaxOutputTokens int
@@ -395,6 +398,13 @@ func sessionConfig(turn ChannelTurn) map[string]any {
 	if turn.ParallelTools != nil {
 		cfg["allowMultipleToolCalls"] = *turn.ParallelTools
 	}
+	// The CLI sends GPT models verbosity low, where the API's default is
+	// medium; Claude models take none, so it changes nothing there (both
+	// measured on CLI 1.0.121).
+	cfg["verbosity"] = turn.Verbosity
+	if turn.Verbosity == "" {
+		cfg["verbosity"] = "medium"
+	}
 	// Merged into the model's own capabilities (measured on CLI 1.0.114): the
 	// CLI sends it as max_tokens, which is otherwise the model's 128000.
 	if turn.MaxOutputTokens > 0 {
@@ -418,6 +428,7 @@ func (c *rpcConn) createParams(turn ChannelTurn) map[string]any {
 		inference["reasoningSummary"] = "none"
 		return nested
 	}
+	delete(cfg, "verbosity") // no documented flat place
 	return cfg
 }
 
@@ -439,6 +450,7 @@ func nestSessionConfig(flat map[string]any) map[string]any {
 		"reasoningEffort":        {"inference", "reasoningEffort"},
 		"allowMultipleToolCalls": {"inference", "allowMultipleToolCalls"},
 		"capabilities":           {"inference", "capabilities"},
+		"verbosity":              {"inference", "verbosity"},
 	}
 	out := map[string]any{}
 	for k, v := range flat {

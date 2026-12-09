@@ -22,6 +22,9 @@ type Request struct {
 	// ParallelTools is parallel_tool_calls, sent as
 	// inference.allowMultipleToolCalls when the client set it.
 	ParallelTools *bool
+	// Verbosity is the client's verbosity (low, medium or high), sent as the
+	// session's inference.verbosity; empty means the API's default, medium.
+	Verbosity string
 	// MaxOutputTokens is max_completion_tokens, or max_tokens without it; 0
 	// when the client set neither. Only the channel can honour it.
 	MaxOutputTokens int
@@ -73,7 +76,8 @@ type chatRequest struct {
 	Reasoning           *struct {
 		Effort string `json:"effort"`
 	} `json:"reasoning"`
-	ParallelToolCalls *bool `json:"parallel_tool_calls"`
+	ParallelToolCalls *bool  `json:"parallel_tool_calls"`
+	Verbosity         string `json:"verbosity"`
 }
 
 // effortLevels are the reasoning efforts the CLI takes (copilot
@@ -167,8 +171,14 @@ func ParseRequest(body []byte) (Request, error) {
 	if effort == "" {
 		effort = apiDefaultEffort[strings.TrimSpace(in.Model)]
 	}
+	verbosity := strings.ToLower(strings.TrimSpace(in.Verbosity))
+	switch verbosity {
+	case "", "low", "medium", "high":
+	default:
+		return Request{}, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("verbosity %q must be low, medium or high", in.Verbosity)}
+	}
 
-	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls, MaxOutputTokens: limit, ResponseFormat: format}
+	req := Request{Model: strings.TrimSpace(in.Model), Stream: in.Stream, Effort: effort, ParallelTools: in.ParallelToolCalls, Verbosity: verbosity, MaxOutputTokens: limit, ResponseFormat: format}
 	if in.StreamOptions != nil {
 		req.IncludeUsage = in.StreamOptions.IncludeUsage
 	}

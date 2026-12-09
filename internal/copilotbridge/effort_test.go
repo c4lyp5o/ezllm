@@ -27,6 +27,33 @@ func TestEffortAndParallelToolsReachTheSession(t *testing.T) {
 	}
 }
 
+// verbosity reaches the session as inference.verbosity, and without one the
+// session gets the API's default, medium, not the CLI's low for GPT models.
+// Protocol 3 has no documented place for it. A value the API does not define
+// is refused, not dropped.
+func TestVerbosityReachesTheSession(t *testing.T) {
+	req, err := ParseRequest([]byte(`{"model":"gpt-6.2-sol","verbosity":"High","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil || req.Verbosity != "high" {
+		t.Fatalf("verbosity=%q err=%v", req.Verbosity, err)
+	}
+	if _, err := ParseRequest([]byte(`{"model":"m","verbosity":"loud","messages":[{"role":"user","content":"hi"}]}`)); err == nil {
+		t.Fatal("verbosity loud was accepted")
+	}
+	for verbosity, want := range map[string]string{"high": "high", "low": "low", "": "medium"} {
+		turn := ChannelTurn{Model: "gpt-6.2-sol", Verbosity: verbosity}
+		inf, _ := (&rpcConn{protocol: 4}).createParams(turn)["inference"].(map[string]any)
+		if inf["verbosity"] != want {
+			t.Errorf("verbosity %q: protocol 4 inference = %v, want %s", verbosity, inf, want)
+		}
+		if _, set := (&rpcConn{protocol: 3}).createParams(turn)["verbosity"]; set {
+			t.Errorf("verbosity %q: protocol 3 got a verbosity", verbosity)
+		}
+	}
+	if sessionConfigHash(ChannelTurn{Model: "m", Verbosity: "high"}) == sessionConfigHash(ChannelTurn{Model: "m"}) {
+		t.Fatal("a completed session is reused across verbosities")
+	}
+}
+
 // Without reasoning_effort a Claude model runs at its API default, not the CLI's
 // medium for everything; other models are left to the CLI.
 func TestClaudeModelsGetTheirAPIDefaultEffort(t *testing.T) {

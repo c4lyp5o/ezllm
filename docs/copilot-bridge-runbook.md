@@ -90,6 +90,11 @@ request time:
   on Claude Opus 5.5 and Claude Haiku 5.5, `high` on Claude Sonnet 5.5. The CLI would
   send `medium` to every model. Other models get the CLI's default.
   `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
+- `verbosity` (`low`, `medium` or `high`) is the session's `inference.verbosity`; any
+  other value is a 400. Without one, the session asks for `medium`, the API's default:
+  the CLI would send GPT models `low`. Claude models take no verbosity, so nothing
+  changes for them. Measured on CLI 1.0.113 to 1.0.123 against a local mock. Protocol 3
+  has no place for it and the `-p` fallback no flag, so there the CLI's default applies.
 - No thinking summaries. The CLI asks for summarized thinking by default (Claude's
   `display: "summarized"`), which the bridge never returns. The session's
   `inference.reasoningSummary` is `none`, the API's default (protocol 4).

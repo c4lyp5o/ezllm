@@ -4,6 +4,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **GPT models on Copilot answer at the API's verbosity.** The CLI asked them for `low`
+  verbosity, so replies came out shorter than on the API. Requests now get `medium`, the
+  API's default, or the `verbosity` you send (`low`, `medium` or `high`; any other value
+  is a 400). Claude models take no verbosity, so nothing changes for them.
 - **Antigravity sends your system prompt as the model's system instructions.** It used
   to travel inside the user message, and with caller tools inside a JSON transcript
   that the bridge's own instructions called data. With caller tools, system messages

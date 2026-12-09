@@ -566,6 +566,19 @@ func TestOutputLimitsReachTheChannel(t *testing.T) {
 	}
 }
 
+func TestVerbosityReachesTheChannel(t *testing.T) {
+	var plain, tools int
+	var turn ChannelTurn
+	var delta bool
+	s := &Server{Runner: routeExec{&plain, &tools, &turn, &delta}, Token: "t", Models: []Model{{ID: "auto"}}}
+	if rec := postChat(s, `{"model":"auto","verbosity":"low","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusOK || turn.Verbosity != "low" {
+		t.Errorf("%d, verbosity %q", rec.Code, turn.Verbosity)
+	}
+	if rec := postChat(s, `{"model":"auto","verbosity":"loud","messages":[{"role":"user","content":"x"}]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "verbosity") {
+		t.Errorf("an undefined verbosity: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // Only the gate's refusal falls back: a real failure happened at the CLI, and
 // repeating the turn on -p would charge for it twice.
 func TestPlainChatDoesNotFallBackOnOtherFailures(t *testing.T) {

@@ -211,7 +211,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		if onTools != nil {
 			toolSink = func(batch Result) error { started = true; return onTools(batch) }
 		}
-		res, err := s.Runner.RunChannel(r.Context(), ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Tools: req.Tools, Choice: req.Choice, Attachments: req.Attachments, Effort: req.Effort, ParallelTools: req.ParallelTools, MaxOutputTokens: req.MaxOutputTokens, ResponseFormat: req.ResponseFormat, Native: req.Native, OnTools: toolSink, cacheHistory: cacheHistory}, textSink)
+		res, err := s.Runner.RunChannel(r.Context(), ChannelTurn{Model: req.Model, System: req.System, Prompt: req.Transcript, Tools: req.Tools, Choice: req.Choice, Attachments: req.Attachments, Effort: req.Effort, ParallelTools: req.ParallelTools, Verbosity: req.Verbosity, MaxOutputTokens: req.MaxOutputTokens, ResponseFormat: req.ResponseFormat, Native: req.Native, OnTools: toolSink, cacheHistory: cacheHistory}, textSink)
 		// The channel refused before anything was billed or streamed. A request
 		// with tools, images, an output limit or a schema needs the channel, so
 		// the refusal stands and the router fails over; plain chat does not, and

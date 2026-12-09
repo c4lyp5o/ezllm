@@ -681,6 +681,7 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 			{at("mcpServers"), "{}"},
 			{at("infiniteSessions", "enabled"), "false"},
 			{at("reasoningSummary"), "missing"}, // no documented flat place
+			{at("verbosity"), "missing"},
 		}
 		defs := got["tools"]
 		if tc.protocol == 4 {
@@ -693,6 +694,7 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 				{at("state", "infiniteSessions", "enabled"), "false"},
 				// The API's default: the bridge never returns thinking text.
 				{at("inference", "reasoningSummary"), `"none"`},
+				{at("inference", "verbosity"), `"medium"`},
 			}
 			tools, _ := got["tools"].(map[string]any)
 			defs = tools["definitions"]

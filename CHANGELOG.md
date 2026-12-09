@@ -18,6 +18,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   interrupted the previous turn" notice before your conversation. Cache templates now
   hold your system prompt instead, so the model sees it once and nothing else, and
   requests still share the template's cache.
+- **JSON schemas without `strict` work on ChatGPT models.** Codex sent every schema with
+  strict on, so one strict mode cannot take, such as one with an optional property, was
+  refused. Without `strict: true` the schema now reaches the model as an instruction,
+  as the API treats it. With `strict: true` it still constrains the answer.
 - **Changed: ChatGPT requests get the API's defaults and nothing the bridge adds.**
   Without `verbosity` or `reasoning_effort` a request now runs at `medium`, not the
   catalog's `low`, and without `reasoning.summary` it gets no reasoning text, not

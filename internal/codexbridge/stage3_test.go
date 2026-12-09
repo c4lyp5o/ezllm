@@ -13,7 +13,7 @@ import (
 
 func TestParseRequestStructuredOutputAndSummary(t *testing.T) {
 	req, err := ParseRequest([]byte(`{"model":"m","reasoning":{"summary":"detailed","effort":"high"},
-		"response_format":{"type":"json_schema","json_schema":{"name":"city","schema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}}},
+		"response_format":{"type":"json_schema","json_schema":{"name":"city","strict":true,"schema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}}},
 		"messages":[{"role":"user","content":"capital of Malaysia"}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -25,6 +25,22 @@ func TestParseRequestStructuredOutputAndSummary(t *testing.T) {
 	// no summary unless asked: Chat Completions returns no reasoning text
 	if plain.Summary != "" || plain.OutputSchema != nil {
 		t.Fatalf("defaults: summary=%q schema=%s", plain.Summary, plain.OutputSchema)
+	}
+	// Without strict the API constrains nothing, and Codex would send the schema
+	// with strict on, which a schema like this one fails: it becomes an
+	// instruction that carries the schema.
+	for _, strict := range []string{``, `"strict":false,`} {
+		loose, err := ParseRequest([]byte(`{"model":"m","response_format":{"type":"json_schema","json_schema":{"name":"pair",` + strict + `"description":"Two words.",
+			"schema":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["a"]}}},
+			"messages":[{"role":"system","content":"Be terse."},{"role":"user","content":"x"}]}`))
+		if err != nil || loose.OutputSchema != nil {
+			t.Fatalf("non-strict schema %q: err %v, output schema %s", strict, err, loose.OutputSchema)
+		}
+		want := "Be terse.\n\nRespond with a single valid JSON object that follows the JSON Schema \"pair\" below, and nothing else. Two words.\n" +
+			`{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["a"]}`
+		if loose.Instructions != want {
+			t.Fatalf("non-strict schema %q: instructions = %q", strict, loose.Instructions)
+		}
 	}
 	jsonMode, _ := ParseRequest([]byte(`{"model":"m","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"x"}]}`))
 	if !strings.Contains(jsonMode.Instructions, "single valid JSON object") || jsonMode.OutputSchema != nil {

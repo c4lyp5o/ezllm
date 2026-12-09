@@ -1,6 +1,7 @@
 package codexbridge
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -129,7 +130,10 @@ type chatRequest struct {
 	ResponseFormat  *struct {
 		Type       string `json:"type"`
 		JSONSchema *struct {
-			Schema json.RawMessage `json:"schema"`
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Strict      *bool           `json:"strict"`
+			Schema      json.RawMessage `json:"schema"`
 		} `json:"json_schema"`
 	} `json:"response_format"`
 	Reasoning *struct {
@@ -257,10 +261,20 @@ func ParseRequest(body []byte) (Request, error) {
 		switch rf.Type {
 		case "", "text":
 		case "json_schema":
-			if rf.JSONSchema == nil || !present(rf.JSONSchema.Schema) {
+			js := rf.JSONSchema
+			if js == nil || !present(js.Schema) {
 				return Request{}, Unsupported{Code: "invalid_request", Msg: "response_format json_schema needs json_schema.schema"}
 			}
-			req.OutputSchema = rf.JSONSchema.Schema
+			if js.Strict != nil && *js.Strict {
+				req.OutputSchema = js.Schema
+				break
+			}
+			// Codex sends every output schema with strict on, and the API
+			// refuses strict for a schema strict mode cannot take (measured on
+			// gpt-6-luna: an optional property, no additionalProperties false).
+			// Without strict the API constrains nothing either: the model is
+			// given the schema.
+			req.addNote(schemaNote(js.Name, js.Description, js.Schema))
 		case "json_object":
 			// No schema to constrain with: an instruction, as with OpenAI's own
 			// JSON mode, which also requires the prompt to ask for JSON.
@@ -355,6 +369,24 @@ func parseTools(req *Request, cr chatRequest) error {
 		req.addNote("Call at most one tool at a time.")
 	}
 	return nil
+}
+
+// schemaNote asks for JSON that follows a json_schema response format sent
+// without strict.
+func schemaNote(name, description string, schema json.RawMessage) string {
+	var compact bytes.Buffer
+	if json.Compact(&compact, schema) != nil {
+		compact.Reset()
+		compact.Write(schema)
+	}
+	note := "Respond with a single valid JSON object that follows this JSON Schema, and nothing else."
+	if name != "" {
+		note = fmt.Sprintf("Respond with a single valid JSON object that follows the JSON Schema %q below, and nothing else.", name)
+	}
+	if description != "" {
+		note += " " + description
+	}
+	return note + "\n" + compact.String()
 }
 
 // addNote appends an instruction that stands in for an API feature Codex

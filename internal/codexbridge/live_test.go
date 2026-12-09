@@ -228,7 +228,7 @@ func TestLiveSentinelWithCodeModeOn(t *testing.T) {
 func TestLiveStructuredOutputAndSummaries(t *testing.T) {
 	r := liveSandboxedRunner(t)
 	req, err := ParseRequest([]byte(`{"model":"gpt-6.1-sol","reasoning_effort":"xhigh","reasoning":{"summary":"detailed"},
-		"response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object",
+		"response_format":{"type":"json_schema","json_schema":{"name":"answer","strict":true,"schema":{"type":"object",
 			"properties":{"count":{"type":"integer"},"method":{"type":"string"}},"required":["count","method"],"additionalProperties":false}}},
 		"messages":[{"role":"user","content":"How many positive integers below 1000 are divisible by 3 or 5 but not by 15? Reason carefully."}]}`))
 	if err != nil {

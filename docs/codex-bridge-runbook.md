@@ -311,7 +311,8 @@ whole turn. The sum is exact; the split between the two requests is not.
 
 | request | what the bridge does |
 | --- | --- |
-| `response_format: {type: "json_schema", json_schema: {schema}}` | the schema constrains the final message (`turn/start outputSchema`; `--output-schema` on the exec fallback) |
+| `response_format: {type: "json_schema", json_schema: {strict: true, schema}}` | the schema constrains the final message (`turn/start outputSchema`; `--output-schema` on the exec fallback) |
+| `response_format: {type: "json_schema", json_schema: {schema}}` without `strict: true` | an instruction that carries the schema, with its name and description. The API constrains nothing without strict either, and Codex sends every schema with strict on, which the API refuses for a schema strict mode cannot take (an optional property, say) |
 | `response_format: {type: "json_object"}` | an instruction to answer with one JSON object — no schema exists to enforce |
 | `reasoning_effort` (or `reasoning.effort`) | the child's `model_reasoning_effort`, and the turn's effort; `minimal`/`none` → `low`; anything the model does not offer → 400 naming what it does; without it `medium`, the API's default |
 | `verbosity`: `low` · `medium` · `high` | the child's `model_verbosity`; without it `medium`, the API's default; any other value → 400 |

@@ -4,6 +4,8 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.5.0 — Subscription bridges at API parity
+
 - **GPT and MAI models on Copilot answer at the API's verbosity.** The CLI asked them for
   `low` verbosity, so replies came out shorter than on the API. Requests now get `medium`,
   the API's default, or the `verbosity` you send (`low`, `medium` or `high`; any other

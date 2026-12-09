@@ -11,7 +11,24 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.4.0**
+**Current: v2.5.0**
+
+## v2.5.0 — 2026-12-09
+
+The subscription bridges answer as a direct API call would. No schema change (still
+v39). No config change.
+
+- **ChatGPT (Codex):** turns carry only what the client sends (about 5,000 fewer tokens
+  each); `reasoning_effort`, `verbosity`, `service_tier: priority` and non-strict JSON
+  schemas take effect; tool results pass whole; the API's defaults replace Codex's.
+- **Claude:** the API's thinking and effort defaults, `[1m]` and short model names,
+  automatic caching, and requests with thinking off all work.
+- **Copilot:** output limits (Claude models), JSON schemas (not Gemini or `auto`),
+  conversations as real turns, the API's effort and verbosity, no thinking summaries,
+  and token counts on CLI 1.0.115 and newer, which the update gate now requires.
+- **Antigravity:** turns run as a tool-less agent (2,528 input tokens instead of
+  9,901), the system prompt is the model's system instructions, and
+  `reasoning_effort` picks the model of that level, with or without caller tools.
 
 ## v2.4.0 — 2026-12-08
 

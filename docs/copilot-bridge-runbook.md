@@ -88,6 +88,9 @@ request time:
   decides which levels it takes; an unknown word is a 400. Measured on CLI 1.0.121 with
   `claude-haiku-5.5`: `low` answered with 0 reasoning tokens, `xhigh` with 190.
   `parallel_tool_calls` is `inference.allowMultipleToolCalls`.
+- No thinking summaries. The CLI asks for summarized thinking by default (Claude's
+  `display: "summarized"`), which the bridge never returns. The session's
+  `inference.reasoningSummary` is `none`, the API's default (protocol 4).
 - `max_completion_tokens` (or `max_tokens`) caps the reply. It is the session's
   `inference.capabilities.limits.max_output_tokens`, which the CLI sends upstream as
   `max_tokens` (otherwise the model's 128000). A limited request never falls back to

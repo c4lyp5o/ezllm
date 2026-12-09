@@ -384,7 +384,16 @@ func sessionConfig(turn ChannelTurn) map[string]any {
 func (c *rpcConn) createParams(turn ChannelTurn) map[string]any {
 	cfg := sessionConfig(turn)
 	if c.protocol >= 4 {
-		return nestSessionConfig(cfg)
+		nested := nestSessionConfig(cfg)
+		// The CLI asks for summarized thinking, which the bridge never returns;
+		// the API's default is none (display omitted), measured on CLI 1.0.114.
+		inference, _ := nested["inference"].(map[string]any)
+		if inference == nil {
+			inference = map[string]any{}
+			nested["inference"] = inference
+		}
+		inference["reasoningSummary"] = "none"
+		return nested
 	}
 	return cfg
 }

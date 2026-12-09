@@ -641,6 +641,7 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 			{at("streaming"), "true"},
 			{at("mcpServers"), "{}"},
 			{at("infiniteSessions", "enabled"), "false"},
+			{at("reasoningSummary"), "missing"}, // no documented flat place
 		}
 		defs := got["tools"]
 		if tc.protocol == 4 {
@@ -651,6 +652,8 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 				{at("events", "streaming"), "true"},
 				{at("mcp", "servers"), "{}"},
 				{at("state", "infiniteSessions", "enabled"), "false"},
+				// The API's default: the bridge never returns thinking text.
+				{at("inference", "reasoningSummary"), `"none"`},
 			}
 			tools, _ := got["tools"].(map[string]any)
 			defs = tools["definitions"]
@@ -659,7 +662,7 @@ func TestSessionCreateFollowsTheProtocol(t *testing.T) {
 				roots = append(roots, k)
 			}
 			slices.Sort(roots)
-			if fmt.Sprint(roots) != "[events interaction mcp model permissions state systemMessage tools]" {
+			if fmt.Sprint(roots) != "[events inference interaction mcp model permissions state systemMessage tools]" {
 				t.Errorf("protocol 4 root = %v", roots)
 			}
 		}

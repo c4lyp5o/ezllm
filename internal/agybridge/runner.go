@@ -281,16 +281,12 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 		bridgeutil.KillGroup(cmd)
 	})
 	defer stopStdin()
-	msg, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"content": req.Prompt}})
-	if _, err := stdin.Write(append(msg, '\n')); err != nil {
-		if runCtx.Err() != nil {
-			return Result{}, deadlineErr(runCtx.Err())
-		}
-		return Result{}, &NativeError{Status: 502, Type: "api_error", Code: "native_closed",
-			Message: "agy-bridge: the CLI stopped reading input: " + err.Error() + r.stderrNote(&stderrTail)}
-	}
-	_ = stdin.Close()
 
+	// Start the stdout reader BEFORE writing stdin: a CLI that emits more
+	// than a pipe buffer of output before reading its input would deadlock
+	// against a synchronous write (and vice versa). The write runs in its
+	// own goroutine; its error surfaces via writeErr once the read loop
+	// ends or the turn deadline fires.
 	lines := make(chan []byte)
 	readErr := make(chan error, 1)
 	go func() {
@@ -305,6 +301,14 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 			}
 		}
 		readErr <- sc.Err()
+	}()
+
+	writeErr := make(chan error, 1)
+	go func() {
+		msg, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"content": req.Prompt}})
+		_, err := stdin.Write(append(msg, '\n'))
+		_ = stdin.Close()
+		writeErr <- err
 	}()
 
 	var res Result
@@ -381,14 +385,47 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 			}
 		}
 	}
+	// The prompt writer must not be left blocked on a dead CLI; any write
+	// error means the prompt never landed, which the result handling below
+	// would otherwise misread as a clean turn.
+	select {
+	case werr := <-writeErr:
+		if werr != nil && final == nil {
+			if runCtx.Err() != nil {
+				return res, deadlineErr(runCtx.Err())
+			}
+			return res, &NativeError{Status: 502, Type: "api_error", Code: "native_closed",
+				Message: "agy-bridge: the CLI stopped reading input: " + werr.Error() + r.stderrNote(&stderrTail)}
+		}
+	default:
+	}
+
 	// Drain stderr before Wait closes it, so a failure carries the CLI's
 	// words; bounded, since a grandchild may still hold the pipe open.
 	select {
 	case <-stderrDone:
 	case <-time.After(2 * time.Second):
 	}
-	_ = cmd.Wait()
-	waited = true
+	if final != nil {
+		// The turn is complete: give the CLI a short grace to exit on its
+		// own, then reap it. Without the kill, a CLI that prints its result
+		// and hangs holds the bridge slot until the full turn deadline.
+		reaped := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(reaped)
+		}()
+		select {
+		case <-reaped:
+		case <-time.After(2 * time.Second):
+			bridgeutil.KillGroup(cmd)
+			<-reaped
+		}
+		waited = true
+	} else {
+		_ = cmd.Wait()
+		waited = true
+	}
 
 	if final == nil {
 		// A line over the reader's limit ends the read early: say so rather

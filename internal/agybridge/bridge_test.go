@@ -62,6 +62,39 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
+// A CLI that prints its result frame and then hangs (never exits) must not
+// hold the bridge slot until the turn deadline: after the final frame the
+// runner gives a short grace, then kills and reaps. Regression: cmd.Wait()
+// ran with no prior kill, so the deferred kill only fired after Wait
+// returned — i.e. at the deadline.
+func TestRunReapsCLIThatHangsAfterResult(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncat > /dev/null\ncat " + filepath.Join(dir, "out") + "\nsleep 60\n"
+	if err := os.WriteFile(filepath.Join(dir, "out"), []byte(okStream+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "agy")
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Bin: bin, Home: "/agy-sub", Timeout: 60 * time.Second}
+	start := time.Now()
+	res, err := r.Run(context.Background(), Request{Prompt: "ping"}, nil)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Run: %v after %s", err, elapsed)
+	}
+	if res.Text != "pong" {
+		t.Fatalf("text = %q, want pong", res.Text)
+	}
+	if elapsed > 15*time.Second {
+		t.Fatalf("turn took %s — the hanging CLI was waited on instead of reaped after its result", elapsed)
+	}
+}
+
 func TestRunStreamsDeltasAndUsage(t *testing.T) {
 	bin, dir := fakeAgy(t, okStream, 0)
 	t.Setenv("EZLLM_MASTER_KEY", "must-not-leak")

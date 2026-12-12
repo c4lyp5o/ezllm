@@ -1000,6 +1000,19 @@ func (d *Dispatcher) retryAttempt(ctx context.Context, r *http.Request, rt Route
 		if led != nil && (led.exhausted() || pastDeadline(sel)) {
 			return lastResp, lastResult, lastStart, errAttemptBudgetSpent
 		}
+		if attempt > 0 {
+			// Every dial charges the account budget, not just the first:
+			// reserveRate in ForwardCandidatesDoc covered attempt 0, and a
+			// retry loop that dialed for free multiplied spend against the
+			// account ceiling by up to retries+1. A refused retry stops
+			// this hop (failover proceeds to the next candidate); the last
+			// real response was already discarded above, so report the
+			// budget refusal with no response to fall back on.
+			if ok, next := d.reserveRate(rt); !ok {
+				return nil, Result{Status: http.StatusTooManyRequests}, time.Time{},
+					&RateLimited{Account: rt.Account.Namespace, Limit: rt.Account.RateLimit, Window: rt.Account.RateWindow, NextAllowed: next}
+			}
+		}
 		if led != nil {
 			led.consume()
 		}
@@ -1012,15 +1025,15 @@ func (d *Dispatcher) retryAttempt(ctx context.Context, r *http.Request, rt Route
 		if err == nil && !retryableUpstreamStatus(result.Status) {
 			return resp, result, start, nil
 		}
-		if attempt+1 == maxAttempts || ctx.Err() != nil || (err != nil && !retryableUpstreamError(err)) {
+		if attempt+1 == maxAttempts || ctx.Err() != nil || (err != nil && !retryableReplay(err, r.Method)) {
 			return resp, result, start, err
 		}
 		if led != nil && led.exhausted() {
-			discardAttempt(resp, rt, result, start, led)
+			discardAttempt(ctx, resp, rt, result, start, led)
 			return nil, result, start, errAttemptBudgetSpent
 		}
 		if resp != nil {
-			discardAttempt(resp, rt, result, start, led)
+			discardAttempt(ctx, resp, rt, result, start, led)
 			lastResp = nil // the consumed response can no longer be a final fallback
 		}
 		delay := time.Duration(1<<attempt) * time.Second
@@ -1145,7 +1158,7 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 	// and its upstream connection.
 	discardFallback := func() {
 		if fallbackResp != nil {
-			discardAttempt(fallbackResp, *fallbackRoute, fallbackResult, fallbackStart, led)
+			discardAttempt(ctx, fallbackResp, *fallbackRoute, fallbackResult, fallbackStart, led)
 			fallbackResp = nil
 		}
 	}

@@ -157,33 +157,35 @@ type RequestLimits struct {
 }
 
 type Config struct {
-	Backup             Backup              `yaml:"backup"`
-	Explicit           map[string]bool     `yaml:"-"`
-	UsageTZ            string              `yaml:"usage_timezone"`
-	PriceRefresh       *bool               `yaml:"price_refresh"`
-	AutoProbe          *bool               `yaml:"automatic_probing"`
-	Listen             string              `yaml:"listen"`
-	DataDir            string              `yaml:"data_dir"`
-	RequestLimits      RequestLimits       `yaml:"request_limits"`
-	MaxBodyMiB         int                 `yaml:"max_body_mib"`
-	UpstreamTimeoutStr string              `yaml:"upstream_timeout"`
-	Providers          map[string]Provider `yaml:"providers"`
-	Ledger             Ledger              `yaml:"ledger"`
-	Cooldown           Cooldown            `yaml:"cooldown"`
-	Compression        Compression         `yaml:"compression"`
-	Retry              Retry               `yaml:"retry"`
-	ModelRefresh       ModelRefresh        `yaml:"model_refresh"`
-	Translation        Translation         `yaml:"translation"`
+	Backup                   Backup              `yaml:"backup"`
+	Explicit                 map[string]bool     `yaml:"-"`
+	UsageTZ                  string              `yaml:"usage_timezone"`
+	PriceRefresh             *bool               `yaml:"price_refresh"`
+	AutoProbe                *bool               `yaml:"automatic_probing"`
+	Listen                   string              `yaml:"listen"`
+	DataDir                  string              `yaml:"data_dir"`
+	RequestLimits            RequestLimits       `yaml:"request_limits"`
+	MaxBodyMiB               int                 `yaml:"max_body_mib"`
+	UpstreamTimeoutStr       string              `yaml:"upstream_timeout"`
+	UpstreamHeaderTimeoutStr string              `yaml:"upstream_header_timeout"`
+	Providers                map[string]Provider `yaml:"providers"`
+	Ledger                   Ledger              `yaml:"ledger"`
+	Cooldown                 Cooldown            `yaml:"cooldown"`
+	Compression              Compression         `yaml:"compression"`
+	Retry                    Retry               `yaml:"retry"`
+	ModelRefresh             ModelRefresh        `yaml:"model_refresh"`
+	Translation              Translation         `yaml:"translation"`
 
 	// Warnings are non-fatal findings from Load (deprecated keys); main logs
 	// them at boot.
 	Warnings []string `yaml:"-"`
 
 	// derived
-	UpstreamTimeout time.Duration
-	LedgerBatchWait time.Duration
-	CooldownOn429   time.Duration
-	CooldownOn5xx   time.Duration
+	UpstreamTimeout       time.Duration
+	UpstreamHeaderTimeout time.Duration
+	LedgerBatchWait       time.Duration
+	CooldownOn429         time.Duration
+	CooldownOn5xx         time.Duration
 }
 
 // Load reads, parses and validates the config file at path.
@@ -335,6 +337,23 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Sprintf("upstream_timeout: %v", err))
 	} else {
 		c.UpstreamTimeout = d
+	}
+
+	// --- upstream header timeout ---
+	// Bounds the wait for response HEADERS only (transport
+	// ResponseHeaderTimeout): a hop that accepts the connection then never
+	// answers pins a dispatch slot until the client gives up. It does not
+	// bound a live stream's body. Off by default because non-streaming
+	// generation delays headers until completion — a short value would
+	// cut long non-streamed answers. Operators who see header-stall hops
+	// set e.g. 10m.
+	c.UpstreamHeaderTimeout = 0
+	if c.UpstreamHeaderTimeoutStr != "" {
+		if d, err := time.ParseDuration(c.UpstreamHeaderTimeoutStr); err != nil {
+			errs = append(errs, fmt.Sprintf("upstream_header_timeout: %v", err))
+		} else {
+			c.UpstreamHeaderTimeout = d
+		}
 	}
 
 	// --- retry policy ---

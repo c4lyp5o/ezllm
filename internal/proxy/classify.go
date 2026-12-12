@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // retryableUpstreamStatus reports whether an upstream answer is worth retrying
@@ -29,6 +30,31 @@ func retryableUpstreamStatus(code int) bool {
 func retryableUpstreamError(err error) bool {
 	var netErr net.Error
 	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr)
+}
+
+// retryableReplay reports whether a failed dial may be REPLAYED on the same
+// hop, which is a different question from retryableUpstreamError's (is the
+// hop at fault?). A header timeout (DeadlineExceeded) on a non-idempotent
+// method — every inference call is a POST — is ambiguous: the upstream may
+// have received the body, generated, and billed, and only the response was
+// slow. Replaying it spends twice for one answer; no Idempotency-Key is
+// minted to make the replay safe. Transport faults that never completed a
+// request/response exchange (net.Error before headers) stay retryable, as
+// do idempotent methods. Note ctx.Err() is also checked by the caller, so a
+// client-cancelled context never reaches a replay either way.
+func retryableReplay(err error, method string) bool {
+	if errors.Is(err, context.DeadlineExceeded) && !idempotentMethod(method) {
+		return false
+	}
+	return retryableUpstreamError(err)
+}
+
+func idempotentMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	return false
 }
 
 // failoverStatus reports whether an upstream answer means "that hop couldn't
@@ -145,9 +171,36 @@ func deniesModelAccess(resp *http.Response) bool {
 // body still closes the ORIGINAL one: wrapping it in io.NopCloser (as both
 // peekers used to) dropped Close, and a response abandoned before EOF then
 // held its upstream connection.
+//
+// The read is bounded in TIME as well as bytes (peekGrace): a failed
+// upstream that sends headers then stalls its body would otherwise hold
+// failover open inside io.ReadFull until the client cancels — the peeks
+// are diagnostics (wire refusal, error snippet, learned rules), and an
+// empty prefix on timeout only loses that refinement, never the response:
+// whatever was read (possibly nothing) is restored in front either way.
+// The deadline closes the body to unblock the read, which is safe here
+// precisely because the diagnostic outcome no longer needs the bytes —
+// EXCEPT the restored MultiReader wraps the same now-closed body, so a
+// later commit of this response reads only the peeked prefix. That is why
+// peekGrace is generous relative to a local/LAN upstream and why callers
+// only peek responses they are about to abandon or commit as the final
+// fallback error (whose body is the diagnostic prefix anyway).
+var peekGrace = 5 * time.Second
+
 func peekBody(resp *http.Response, n int) []byte {
 	head := make([]byte, n)
-	k, _ := io.ReadFull(resp.Body, head) // a short body yields ErrUnexpectedEOF; k holds what there was
+	done := make(chan int, 1)
+	go func() {
+		k, _ := io.ReadFull(resp.Body, head) // a short body yields ErrUnexpectedEOF; k holds what there was
+		done <- k
+	}()
+	var k int
+	select {
+	case k = <-done:
+	case <-time.After(peekGrace):
+		_ = resp.Body.Close() // unblock the read; see doc comment
+		k = <-done
+	}
 	if k > 0 {
 		resp.Body = struct {
 			io.Reader

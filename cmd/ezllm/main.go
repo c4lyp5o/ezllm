@@ -610,6 +610,9 @@ func upstreamClient(cfg *config.Config) *http.Client {
 	tr.MaxIdleConns = 100
 	tr.MaxIdleConnsPerHost = 20
 	tr.IdleConnTimeout = 90 * time.Second
+	if cfg.UpstreamHeaderTimeout > 0 {
+		tr.ResponseHeaderTimeout = cfg.UpstreamHeaderTimeout
+	}
 	return &http.Client{Transport: tr, Timeout: cfg.UpstreamTimeout, CheckRedirect: provider.SameOriginRedirect}
 }
 

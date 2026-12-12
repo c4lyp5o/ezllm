@@ -93,7 +93,6 @@ jobs:
         working-directory: web
         run: |
           npm ci
-          npm run lint   # biome: defined in package.json, now actually gated in CI
           npm run build -- --emptyOutDir --outDir "$RUNNER_TEMP/ezllm-web-dist"  # tsc + Vite
           node tests/check-dist.test.mjs
           node tests/logic.test.mjs

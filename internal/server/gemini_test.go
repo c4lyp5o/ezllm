@@ -245,6 +245,93 @@ func TestGeminiQueryKeyIsOffByDefault(t *testing.T) {
 	}
 }
 
+// Auth refusals on the Gemini surface arrive in Google's error shape, not
+// OpenAI's (the gates write OpenAI errors; geminiAuthed rewrites them).
+func TestGeminiAuthErrorShape(t *testing.T) {
+	h := newHarness(t, (&chatStub{}).handler())
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "wrong-token", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("code = %d, want 401; body=%s", code, body)
+	}
+	if !strings.Contains(body, `"status":"UNAUTHENTICATED"`) {
+		t.Fatalf("auth error not in Gemini shape: %s", body)
+	}
+	if strings.Contains(body, `"type":"invalid_request_error"`) || strings.Contains(body, `"object":"error"`) {
+		t.Fatalf("auth error leaked the OpenAI envelope: %s", body)
+	}
+	// No token at all takes the inferAuthed path — same shape.
+	code, _, body = geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusUnauthorized || !strings.Contains(body, `"status":"UNAUTHENTICATED"`) {
+		t.Fatalf("no-token auth error: %d %s", code, body)
+	}
+}
+
+// An explicit-id function response answers its call: the id leaves the
+// open queue, so a later id-less response for the same name cannot
+// re-match the already-answered call (duplicate tool_call_id upstream).
+func TestGeminiExplicitIDResponseConsumesOpenCall(t *testing.T) {
+	body := []byte(`{"contents":[
+		{"role":"model","parts":[{"functionCall":{"id":"call_9","name":"weather","args":{"city":"Rome"}}}]},
+		{"role":"user","parts":[{"functionResponse":{"id":"call_9","name":"weather","response":{"temp":20}}}]},
+		{"role":"user","parts":[{"functionResponse":{"name":"weather","response":{"temp":21}}}]}
+	]}`)
+	var req geminiRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := geminiToChat("gpt-6-luna", req, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := out["messages"].([]any)
+	var ids []string
+	for _, m := range msgs {
+		mm := m.(map[string]any)
+		if mm["role"] == "tool" {
+			ids = append(ids, mm["tool_call_id"].(string))
+		}
+	}
+	if len(ids) != 2 || ids[0] != "call_9" || ids[1] == "call_9" {
+		t.Fatalf("tool_call_ids = %v, want call_9 once then a fresh id", ids)
+	}
+}
+
+// A mid-stream upstream error payload is the terminal element: finish()
+// must not append a success-shaped final() candidate after it.
+func TestGeminiStreamErrorSuppressesFinal(t *testing.T) {
+	stub := &chatStub{events: []string{
+		`{"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}`,
+		`{"error":{"message":"upstream died","type":"server_error"}}`,
+	}}
+	h := newHarness(t, stub.handler())
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:streamGenerateContent?alt=sse", "tok-infer", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("code = %d; body=%s", code, body)
+	}
+	if !strings.Contains(body, "upstream died") {
+		t.Fatalf("error element missing: %s", body)
+	}
+	// After the error, no candidate with finishReason may follow.
+	ei := strings.Index(body, "upstream died")
+	if strings.Contains(body[ei:], "finishReason") {
+		t.Fatalf("a final candidate was emitted after the error element: %s", body)
+	}
+}
+
+// An upstream error body on a non-streamed call must not render as a
+// successful empty candidate.
+func TestGeminiNonStreamUpstreamErrorSurfaces(t *testing.T) {
+	stub := &chatStub{reply: `{"error":{"message":"quota gone","type":"insufficient_quota"}}`}
+	h := newHarness(t, stub.handler())
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "tok-infer", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code == http.StatusOK {
+		t.Fatalf("upstream error rendered as success: %s", body)
+	}
+	if !strings.Contains(body, "quota gone") {
+		t.Fatalf("upstream message lost: %d %s", code, body)
+	}
+}
+
 // An upstream error arrives in Google's error shape with its status.
 func TestGeminiErrorShape(t *testing.T) {
 	h := newHarness(t, (&chatStub{status: http.StatusTooManyRequests}).handler())

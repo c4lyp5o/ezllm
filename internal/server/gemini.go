@@ -34,11 +34,81 @@ func (s *Server) geminiAuthed(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		if token == "" {
-			s.inferAuthed(next)(w, r)
+			// Wrap OUTSIDE inferAuthed: s.authed writes the missing-token
+			// refusal itself, above needRole — wrapping only next would
+			// miss it and leak the OpenAI envelope.
+			geminiErrWrap(s.inferAuthed(next))(w, r)
 			return
 		}
-		if r2, ok := s.authenticate(w, r, token); ok {
-			s.needRole("infer", next)(w, r2)
+		// authenticate writes its refusals itself; capture them so they
+		// can be rewritten into Gemini's shape like needRole's.
+		cw := &geminiErrWriter{ResponseWriter: w}
+		if r2, ok := s.authenticate(cw, r, token); ok {
+			s.needRole("infer", geminiErrWrap(next))(w, r2)
+			return
+		}
+		if cw.status >= 400 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(cw.status)
+			_ = json.NewEncoder(w).Encode(geminiError(cw.status, cw.body.Bytes()))
+		}
+	}
+}
+
+// geminiErrWrap rewrites an OpenAI-shaped error from the auth gates
+// (authenticate/needRole write via writeErr) into Google's shape, keeping
+// the status. Success responses pass through untouched: the wrapper only
+// intercepts a >=400 status whose body parses as an OpenAI error.
+func geminiErrWrap(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cw := &geminiErrWriter{ResponseWriter: w}
+		next(cw, r)
+		if cw.status >= 400 {
+			// Headers already went out with the OpenAI body if the gate
+			// flushed... writeErr sets headers then writes status+body in
+			// one go with no Flush, so nothing has reached the client yet
+			// in the httptest/server sense that matters here: we captured
+			// the body, and the real header write happens below.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(cw.status)
+			_ = json.NewEncoder(w).Encode(geminiError(cw.status, cw.body.Bytes()))
+		}
+	}
+}
+
+type geminiErrWriter struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+	done   bool
+}
+
+func (g *geminiErrWriter) WriteHeader(code int) {
+	if g.done {
+		return
+	}
+	g.done = true
+	g.status = code
+	if code < 400 {
+		g.ResponseWriter.WriteHeader(code)
+	}
+	// >=400: hold the header until geminiErrWrap rewrites body+status.
+}
+
+func (g *geminiErrWriter) Write(p []byte) (int, error) {
+	if g.status == 0 {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.status >= 400 {
+		return g.body.Write(p)
+	}
+	return g.ResponseWriter.Write(p)
+}
+
+func (g *geminiErrWriter) Flush() {
+	if g.status < 400 {
+		if f, ok := g.ResponseWriter.(http.Flusher); ok {
+			f.Flush()
 		}
 	}
 }
@@ -307,8 +377,13 @@ func (g *geminiWriter) finish() {
 	case !g.stream:
 		resp, err := chatToGemini(g.buf.Bytes(), g.thoughts)
 		if err != nil {
+			var ue *geminiUpstreamError
+			body := []byte("the provider's answer could not be read")
+			if errors.As(err, &ue) {
+				body = ue.body
+			}
 			g.start(http.StatusBadGateway, "application/json")
-			_ = json.NewEncoder(g.w).Encode(geminiError(http.StatusBadGateway, []byte("the provider's answer could not be read")))
+			_ = json.NewEncoder(g.w).Encode(geminiError(http.StatusBadGateway, body))
 			return
 		}
 		g.start(http.StatusOK, "application/json")
@@ -321,10 +396,10 @@ func (g *geminiWriter) finish() {
 		} else if len(bytes.TrimSpace(g.line)) > 0 {
 			_, _ = g.Write([]byte("\n"))
 		}
-		if g.live {
+		if g.live && !g.conv.failed {
 			_ = g.emit(g.conv.final())
 		}
-		if g.chunks == 0 {
+		if g.chunks == 0 && !g.conv.failed {
 			_ = g.emit(g.conv.final())
 		}
 		if !g.sse {

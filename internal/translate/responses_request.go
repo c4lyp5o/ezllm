@@ -43,10 +43,13 @@ func ChatToResponses(body []byte, upstreamModel string) ([]byte, error) {
 
 	for _, m := range req.Messages {
 		switch m.Role {
-		case "system":
-			// Only the FIRST system message becomes instructions; later ones
-			// are dropped (documented — chat bodies from coding agents carry
-			// exactly one system message).
+		case "system", "developer":
+			// Only the FIRST system/developer message becomes instructions;
+			// later ones are dropped (documented — chat bodies from coding
+			// agents carry exactly one). A developer message must not fall
+			// through the switch and vanish: the IR path coalesces both
+			// roles into instructions (codec_responses.go), and silently
+			// losing an instruction changes model behaviour.
 			if out.Instructions == nil {
 				if s := chatContentText(m.Content); s != "" || m.Content != nil {
 					s := s

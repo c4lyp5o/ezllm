@@ -1,7 +1,6 @@
 package codexbridge
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -353,11 +352,10 @@ func (r *Runner) spawn(ctx context.Context, opts spawnOpts, onNotify func(string
 	}
 	c.cmd, c.stdin = cmd, stdin
 	c.conn = newConn(stdin, onNotify, onRequest)
+	// DrainLines, not a Scanner: a scanner stops at its first over-long
+	// line, the pipe fills, and the CLI blocks on stderr holding the slot.
 	go func() {
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			c.stderr.Add(sc.Text())
-		}
+		bridgeutil.DrainLines(stderr, c.stderr)
 	}()
 	go func() {
 		_ = c.conn.readLoop(stdout)

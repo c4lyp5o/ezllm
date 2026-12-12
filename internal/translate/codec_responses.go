@@ -292,7 +292,7 @@ func EncodeResponsesRequest(ir *RequestIR, upstreamModel string) ([]byte, error)
 			}
 			for _, b := range t.Blocks {
 				if b.Kind == BlockImage {
-					out.Input = append(out.Input, newResponsesImageItem(b.ImageURL))
+					out.Input = append(out.Input, newResponsesImageItemForRole(RoleAssistant, b.ImageURL))
 				}
 			}
 		default:
@@ -304,7 +304,7 @@ func EncodeResponsesRequest(ir *RequestIR, upstreamModel string) ([]byte, error)
 			}
 			for _, b := range t.Blocks {
 				if b.Kind == BlockImage {
-					out.Input = append(out.Input, newResponsesImageItem(b.ImageURL))
+					out.Input = append(out.Input, newResponsesImageItemForRole(t.Role, b.ImageURL))
 				}
 			}
 		}

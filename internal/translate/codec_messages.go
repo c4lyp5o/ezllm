@@ -180,11 +180,15 @@ func messagesTurns(m messagesInMessage) ([]Turn, error) {
 				Kind: BlockResult, CallID: b.ToolUseID, Text: markToolError(result, b.IsError),
 			}}})
 		case "tool_use":
+			args, err := argumentsFromInput(b.Input, b.ID)
+			if err != nil {
+				return nil, err
+			}
 			pending = append(pending, Block{
 				Kind:      BlockCall,
 				CallID:    b.ID,
 				Name:      b.Name,
-				Arguments: argumentsFromInput(b.Input, b.ID),
+				Arguments: args,
 			})
 		case "image":
 			url, err := anthropicImageSourceURL(b.Source)
@@ -237,20 +241,21 @@ func anthropicImageSourceURL(raw json.RawMessage) (string, error) {
 			fmt.Sprintf("unsupported source type %q", src.Type))
 	}
 }
-func argumentsFromInput(raw json.RawMessage, callID string) string {
+
+// argumentsFromInput renders an Anthropic tool_use input as a JSON-object
+// arguments string. Malformed or non-object input is an ERROR, not an
+// invented "{}": silently replacing the model's tool arguments with an
+// empty object would execute a different call than the one requested.
+// (Absent/null input remains "{}" — a no-argument call's normal shape.)
+func argumentsFromInput(raw json.RawMessage, callID string) (string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return "{}"
+		return "{}", nil
 	}
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		if _, err := argumentsObject(string(raw), callID); err != nil {
-			return "{}"
-		}
+	v, err := argumentsObject(string(raw), callID)
+	if err != nil {
+		return "", err
 	}
-	if _, isObj := v.(map[string]any); !isObj {
-		return "{}"
-	}
-	return marshalObjectArgs(v)
+	return marshalObjectArgs(v), nil
 }
 
 // ── encoder ─────────────────────────────────────────────────────────────────

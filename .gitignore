@@ -29,3 +29,6 @@ __pycache__/
 # local Docker Compose deployment (from compose.example.yml)
 .env
 ezllm-data/
+
+# built binary at repo root (go build ./cmd/ezllm drops it here)
+/ezllm

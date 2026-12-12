@@ -553,7 +553,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	protocol := r.URL.Query().Get("protocol")
 	data, err := s.modelList(r.Context(), protocol)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+		s.writeInternalErr(w, "internal error (models)", err)
 		return
 	}
 	if protocol == "anthropic" {
@@ -579,7 +579,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := s.modelList(r.Context(), protocol)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+		s.writeInternalErr(w, "internal error (model)", err)
 		return
 	}
 	for _, m := range data {
@@ -833,7 +833,7 @@ func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 			writeResolveErr(w, err)
 			s.ledger(store.Call{
 				TS: start, Client: client, IP: cip, Surface: store2surface(surface), Alias: requested,
-				Model: requested, Status: errorStatus(err), Err: err.Error(),
+				Model: requested, Status: errorStatus(err), Err: truncateLedgerErr(err.Error()),
 				// Compression never ran (the request died at resolution), but
 				// the stamp still says what WOULD have happened — "off" or the
 				// profile name — so the feed never has to guess.
@@ -949,7 +949,7 @@ func (s *Server) inferenceMultipart(w http.ResponseWriter, r *http.Request, surf
 		writeResolveErr(w, err)
 		s.ledger(store.Call{
 			TS: start, Client: client, IP: cip, Surface: store2surface(surface),
-			Alias: requested, Model: requested, Status: errorStatus(err), Err: err.Error(),
+			Alias: requested, Model: requested, Status: errorStatus(err), Err: truncateLedgerErr(err.Error()),
 		})
 		return
 	}
@@ -1248,7 +1248,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &ue) {
 			writeErr(w, ue.status, ue.typ, ue.err.Error())
 		} else {
-			writeErr(w, http.StatusInternalServerError, "api_error", err.Error())
+			s.writeInternalErr(w, "internal error (dispatch)", err)
 		}
 		return
 	}

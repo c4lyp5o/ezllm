@@ -15,12 +15,61 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/c4lyp5o/ezllm/internal/provider"
 )
+
+// validateBaseURL parses an operator-supplied upstream URL properly instead
+// of prefix-checking: scheme http/https, a real host, no userinfo (credentials
+// in URLs leak into logs), no fragment, no whitespace/control characters.
+// http:// to a non-loopback host is allowed (LAN/self-hosted upstreams are a
+// legitimate ezllm shape) but the URL must at least be a URL.
+func validateBaseURL(raw string) error {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return errors.New("base_url must not contain whitespace")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("base_url: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("base_url must start with http:// or https://")
+	}
+	if u.Host == "" {
+		return errors.New("base_url must include a host")
+	}
+	if u.User != nil {
+		return errors.New("base_url must not embed credentials — use the account key instead")
+	}
+	if u.Fragment != "" {
+		return errors.New("base_url must not contain a fragment")
+	}
+	return nil
+}
+
+// validateCustomHeaders rejects header names/values that http.Header.Set
+// would refuse or that would smuggle extra headers: names must be valid
+// tokens, values must not contain CR/LF (header injection) or other
+// controls. Failing at save time beats failing every request at send time.
+func validateCustomHeaders(h map[string]string) error {
+	for name, value := range h {
+		if !httpguts.ValidHeaderFieldName(name) {
+			return fmt.Errorf("custom_headers: invalid header name %q", name)
+		}
+		for _, r := range value {
+			if r == '\r' || r == '\n' || (r < 0x20 && r != '\t') || r == 0x7f {
+				return fmt.Errorf("custom_headers[%s]: value contains control characters", name)
+			}
+		}
+	}
+	return nil
+}
 
 // ── accounts ────────────────────────────────────────────────────────────────
 
@@ -373,9 +422,12 @@ func ValidateAccountInput(in AccountInput) error {
 		if strings.TrimSpace(in.BaseURL) == "" {
 			return errors.New("base_url is required for compatibility providers")
 		}
-		if !strings.HasPrefix(in.BaseURL, "http://") && !strings.HasPrefix(in.BaseURL, "https://") {
-			return errors.New("base_url must start with http:// or https://")
+		if err := validateBaseURL(in.BaseURL); err != nil {
+			return err
 		}
+	}
+	if err := validateCustomHeaders(in.CustomHeaders); err != nil {
+		return err
 	}
 	if in.QuotaMode != "" {
 		switch in.QuotaMode {

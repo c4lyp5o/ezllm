@@ -200,7 +200,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 
 	adapter, err := s.registry.Get(acct.Kind)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+		s.writeInternalErr(w, "admin models: list error", err)
 		return
 	}
 	start := time.Now()
@@ -595,7 +595,7 @@ func (s *Server) handleAccountQuota(w http.ResponseWriter, r *http.Request) {
 	}
 	adapter, err := s.registry.Get(acc.Kind)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+		s.writeInternalErr(w, "admin models: sync error", err)
 		return
 	}
 	q, err := adapter.ReadQuota(r.Context(), *acc, key)

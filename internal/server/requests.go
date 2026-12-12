@@ -166,13 +166,13 @@ FROM calls`+where, sargs...)
 	if err := row.Scan(&sum.Count, &sum.Tin, &sum.Tout, &sum.Cread, &sum.Cwrite,
 		&sum.Reasoning, &sum.ContextPre, &sum.ContextSaved, &sum.CompressionSaved, &sum.MaxTin, &sum.MaxTout,
 		&sum.AppliedCalls, &sum.AppliedSaved, &sum.DeclinedCalls, &sum.HeldNotional, &sum.EmptySteps); err != nil {
-		writeErr(w, http.StatusInternalServerError, "api_error", err.Error())
+		s.writeInternalErr(w, "requests: parse error", err)
 		return
 	}
 
 	rows, err := s.queryCalls(r.Context(), where, args, order, limit)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "api_error", err.Error())
+		s.writeInternalErr(w, "requests: error", err)
 		return
 	}
 

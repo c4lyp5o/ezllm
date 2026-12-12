@@ -1,13 +1,16 @@
 package backup
 
 import (
+	"compress/gzip"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/c4lyp5o/ezllm/internal/provider"
 	"github.com/c4lyp5o/ezllm/internal/store"
 )
@@ -135,6 +138,87 @@ func TestSettingsBackupWALVerifyRestoreAndRetention(t *testing.T) {
 		t.Fatal("failure pruned backup")
 	}
 }
+
+// A crafted archive whose ezllm.sqlite tar header declares more than the
+// restore cap must be refused at the header — before any member bytes are
+// copied to disk — not discovered after filling it.
+func TestRestoreRefusesOversizedDatabaseMember(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "crafted.tar.gz.age")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := age.Encrypt(f, testSecretRecipient(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := gzip.NewWriter(w)
+	// Hand-built tar header with a Size field just past the cap; body is
+	// deliberately short — extract must refuse on the header alone, before
+	// copying anything. (tar.Writer would refuse to close with unwritten
+	// declared bytes.)
+	var block [512]byte
+	copy(block[0:], "ezllm.sqlite")
+	copy(block[100:], "0000600\x00")              // mode
+	copy(block[108:], "0000000\x00")              // uid
+	copy(block[116:], "0000000\x00")              // gid
+	copy(block[124:], octal(maxRestoreDBBytes+1)) // size
+	copy(block[136:], "00000000000\x00")          // mtime
+	copy(block[156:], "0")                        // typeflag: regular file
+	copy(block[257:], "ustar\x0000")              // magic+version
+	// checksum over the header with the field blanked
+	for i := 148; i < 156; i++ {
+		block[i] = ' '
+	}
+	sum := 0
+	for _, c := range block {
+		sum += int(c)
+	}
+	copy(block[148:], octal6(sum))
+	if _, err := gw.Write(block[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.Write([]byte("tiny")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.Write(make([]byte, 1024)); err != nil { // end blocks
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "restored")
+	err = Restore(context.Background(), archive, testSecret, dest)
+	if err == nil || !strings.Contains(err.Error(), "size cap") {
+		t.Fatalf("Restore err = %v, want the size-cap refusal", err)
+	}
+	// Nothing was left behind at the destination.
+	if _, serr := os.Lstat(dest); !os.IsNotExist(serr) {
+		t.Fatalf("destination exists after refused restore: %v", serr)
+	}
+}
+
+// octal formats n as a tar numeric field (zero-padded octal + NUL).
+func octal(n int64) string { return fmt.Sprintf("%011o\x00", n) }
+
+func octal6(n int) string { return fmt.Sprintf("%06o\x00 ", n) }
+
+func testSecretRecipient(t *testing.T) age.Recipient {
+	t.Helper()
+	r, err := age.NewScryptRecipient(testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestSettingsBackupWrongMasterAndUnavailableStorage(t *testing.T) {
 	db := backupDB(t)
 	ctx := context.Background()

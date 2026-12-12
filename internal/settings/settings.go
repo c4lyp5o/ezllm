@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/c4lyp5o/ezllm/internal/tzloc"
 )
 
 type Values struct {
@@ -62,8 +64,11 @@ func Defaults() Values {
 	return Values{UsageTZ: "UTC", Translation: true, AutoProbe: true, CatalogInterval: "12h", PriceRefresh: true, UpdateCheck: true, Retries: 3, AttemptBudget: 8, Cooldown429: "60s", Cooldown5xx: "60s", CooldownStrikes: 3, BackupHour: 3, BackupKeep: 7, NotifyAdded: true, NotifyRemoved: true, NotifyBroken: true, NotifyCatalog: true, NotifyBudget: true, NotifyPrices: true, NotifyBackup: true, NotifyBridgeUp: true, NotifyBridgeHeld: true, NotifyBridgeBack: true, NotifyStreamCut: true, NotifyUpdate: true, NotifyQuota: true, AlertQuotaPct: 80, NotifyBalance: true, AlertBalance: 2, NotifyCookie: true, AlertCookieHours: 48}
 }
 func (v Values) Validate() error {
-	if _, err := time.LoadLocation(v.UsageTZ); err != nil || v.UsageTZ == "" {
-		return errors.New("usage_timezone must be an IANA timezone")
+	if v.UsageTZ == "" {
+		return errors.New("usage_timezone must be an IANA timezone or fixed offset (+08:00)")
+	}
+	if _, err := tzloc.Load(v.UsageTZ); err != nil {
+		return fmt.Errorf("usage_timezone %q is not a time zone: %w", v.UsageTZ, err)
 	}
 	if v.Retries < 0 || v.Retries > 9 {
 		return errors.New("retries must be 0–9")
@@ -111,11 +116,10 @@ func (v Values) Validate() error {
 	return nil
 }
 func (v Values) Location() *time.Location {
-	l, _ := time.LoadLocation(v.UsageTZ)
-	if l == nil {
-		return time.UTC
+	if l, err := tzloc.Load(v.UsageTZ); err == nil {
+		return l
 	}
-	return l
+	return time.UTC
 }
 func Duration(s string) time.Duration { d, _ := time.ParseDuration(s); return d }
 func (v Values) Notify(kind string) bool {

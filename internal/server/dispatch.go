@@ -194,6 +194,7 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 	// Request-wide attempt usage (addendum #3): what the budget allowed and
 	// what was spent, recorded when there was more than one attempt.
 	call.Err = appendNote(call.Err, attemptNote(res.UpstreamAttempts, res.AttemptBudget))
+	call.Err = truncateLedgerErr(call.Err)
 	call.BlockPos = served.BlockPos
 	// Attribution for hops whose WIRE differs from the client's surface: the
 	// bodies were translated; usage still follows the normalized cold-token
@@ -202,6 +203,20 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 	call.Translated = served.Translated || served.ResponsesWire
 	s.ledgerAttempts(call, res)
 	s.ledger(call)
+}
+
+// maxLedgerErrBytes bounds the calls.err column: upstream bodies and Go
+// error chains can run to kilobytes of repeated text per attempted hop, and
+// retention is off by default — an unbounded err column grows the ledger
+// with diagnostic noise nobody re-reads past the first lines. 512 bytes
+// keeps the cause (and the failover trail head); the marker says it cut.
+const maxLedgerErrBytes = 512
+
+func truncateLedgerErr(s string) string {
+	if len(s) <= maxLedgerErrBytes {
+		return s
+	}
+	return s[:maxLedgerErrBytes] + "…[truncated]"
 }
 
 // streamOutcomeLabel classifies a delivered stream for the ledger (schema v34,

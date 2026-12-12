@@ -34,17 +34,16 @@ func (s *Server) geminiAuthed(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		if token == "" {
-			// Wrap OUTSIDE inferAuthed: s.authed writes the missing-token
-			// refusal itself, above needRole — wrapping only next would
-			// miss it and leak the OpenAI envelope.
-			geminiErrWrap(s.inferAuthed(next))(w, r)
+			// s.authed writes the missing-token refusal itself, above
+			// needRole: both gates' refusals are rewritten.
+			geminiGate(s.inferAuthed, next)(w, r)
 			return
 		}
 		// authenticate writes its refusals itself; capture them so they
-		// can be rewritten into Gemini's shape like needRole's.
+		// can be rewritten into Gemini's shape like needRole's (geminiGate).
 		cw := &geminiErrWriter{ResponseWriter: w}
 		if r2, ok := s.authenticate(cw, r, token); ok {
-			s.needRole("infer", geminiErrWrap(next))(w, r2)
+			geminiGate(func(h http.HandlerFunc) http.HandlerFunc { return s.needRole("infer", h) }, next)(w, r2)
 			return
 		}
 		if cw.status >= 400 {
@@ -55,20 +54,21 @@ func (s *Server) geminiAuthed(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// geminiErrWrap rewrites an OpenAI-shaped error from the auth gates
-// (authenticate/needRole write via writeErr) into Google's shape, keeping
-// the status. Success responses pass through untouched: the wrapper only
-// intercepts a >=400 status whose body parses as an OpenAI error.
-func geminiErrWrap(next http.HandlerFunc) http.HandlerFunc {
+// geminiGate runs an auth gate (authenticate/needRole write OpenAI-shaped
+// refusals via writeErr) and rewrites a refusal into Google's shape, keeping
+// the status. The gate writes into a capturing writer, but next always gets
+// the REAL writer: wrapping the handler hid the connection from
+// http.NewResponseController, so limitBodyRead's deadline silently did
+// nothing on the Gemini routes and a trickled body was never cut off.
+func geminiGate(gate func(http.HandlerFunc) http.HandlerFunc, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cw := &geminiErrWriter{ResponseWriter: w}
-		next(cw, r)
-		if cw.status >= 400 {
-			// Headers already went out with the OpenAI body if the gate
-			// flushed... writeErr sets headers then writes status+body in
-			// one go with no Flush, so nothing has reached the client yet
-			// in the httptest/server sense that matters here: we captured
-			// the body, and the real header write happens below.
+		passed := false
+		gate(func(_ http.ResponseWriter, r2 *http.Request) {
+			passed = true
+			next(w, r2)
+		})(cw, r)
+		if !passed && cw.status >= 400 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(cw.status)
 			_ = json.NewEncoder(w).Encode(geminiError(cw.status, cw.body.Bytes()))
@@ -92,7 +92,7 @@ func (g *geminiErrWriter) WriteHeader(code int) {
 	if code < 400 {
 		g.ResponseWriter.WriteHeader(code)
 	}
-	// >=400: hold the header until geminiErrWrap rewrites body+status.
+	// >=400: hold the header until geminiGate rewrites body+status.
 }
 
 func (g *geminiErrWriter) Write(p []byte) (int, error) {
@@ -174,9 +174,11 @@ func (s *Server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 		writeGeminiErr(w, http.StatusNotFound, fmt.Sprintf("method %q is not supported: use generateContent, streamGenerateContent or countTokens", action))
 		return
 	}
+	// The deadline is lifted only after a complete read (see limitBodyRead):
+	// lifted on a failed read, net/http's drain of the unread body waits on
+	// a stalled client forever and the refusal is never sent.
 	liftDeadline := limitBodyRead(w, inferenceBodyTimeout)
 	raw, tooLarge, err := readBody(r, s.maxBody)
-	liftDeadline()
 	if err != nil || tooLarge {
 		status, msg := http.StatusBadRequest, "could not read body"
 		if tooLarge {
@@ -185,6 +187,7 @@ func (s *Server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 		writeGeminiErr(w, status, msg)
 		return
 	}
+	liftDeadline()
 	var g geminiRequest
 	if err := json.Unmarshal(raw, &g); err != nil {
 		writeGeminiErr(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())

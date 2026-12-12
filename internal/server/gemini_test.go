@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // chatStub is a chat-completions upstream that records the body it got.
@@ -413,5 +416,54 @@ func TestGeminiThoughtOnlyTurnIsDropped(t *testing.T) {
 	}
 	if len(msgs) != 2 {
 		t.Fatalf("messages = %d, want the two user turns: %v", len(msgs), msgs)
+	}
+}
+
+// A key without the infer role is refused in Google's shape too: the role
+// gate (needRole) writes an OpenAI-shaped 403 that geminiGate rewrites.
+func TestGeminiRoleRefusalShape(t *testing.T) {
+	h := newHarness(t, (&chatStub{}).handler())
+	if err := h.db.UpsertClientToken(context.Background(), "admin-only", "tok-admin-only", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "tok-admin-only", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("code = %d, want 403; body=%s", code, body)
+	}
+	if !strings.Contains(body, `"status":"PERMISSION_DENIED"`) || strings.Contains(body, `"type":"forbidden"`) {
+		t.Fatalf("role refusal not in Gemini shape: %s", body)
+	}
+}
+
+// The Gemini routes keep the slow-body deadline: the error rewriting must
+// not stand between the handler and the connection, or limitBodyRead's
+// http.NewResponseController finds no deadline to set and a client that
+// trickles its body pins the handler.
+func TestGeminiTrickledBodyIsCutOff(t *testing.T) {
+	old := inferenceBodyTimeout
+	inferenceBodyTimeout = 200 * time.Millisecond
+	defer func() { inferenceBodyTimeout = old }()
+
+	h := newHarness(t, (&chatStub{}).handler())
+	srv := httptest.NewServer(h.handler)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	start := time.Now()
+	fmt.Fprint(conn, "POST /v1beta/models/up/gpt-6-luna:generateContent HTTP/1.1\r\nHost: x\r\nx-goog-api-key: tok-infer\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"conte")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no response to a stalled body (handler pinned?): %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 400 {
+		t.Fatalf("stalled body = %d, want a refusal", resp.StatusCode)
+	}
+	if el := time.Since(start); el > 3*time.Second {
+		t.Fatalf("stalled body answered after %v; the budget is 200ms", el)
 	}
 }

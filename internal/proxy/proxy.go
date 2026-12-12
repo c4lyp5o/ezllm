@@ -131,6 +131,12 @@ func (t *UsageTapper) observePayload(line []byte) {
 			case provider.SurfaceAnthropic:
 				t.terminal = t.terminal || event.Type == "message_stop"
 			case provider.SurfaceResponses:
+				// response.failed is terminal AND a failure: without
+				// errored, a clean-EOF failed stream reads as delivered
+				// in commit's outcome (and streamCopyTap would happily
+				// synthesize a second error frame after a later read
+				// error, onto a stream that already said why).
+				t.errored = t.errored || event.Type == "response.failed"
 				t.terminal = t.terminal || event.Type == "response.completed" || event.Type == "response.incomplete" || event.Type == "response.failed"
 				if t.responseID == "" && event.Response.ID != "" {
 					t.responseID = event.Response.ID
@@ -802,6 +808,18 @@ func (d *Dispatcher) commit(ctx context.Context, w http.ResponseWriter, resp *ht
 				// cannot change; the ledger records the outcome instead.
 				res.Err = "translated stream " + res.StreamOutcome
 			}
+		} else if tap.errored && copyErr == nil {
+			// A NATIVE stream that carried its own error event and then a
+			// clean terminal (chat error object + [DONE], Anthropic error +
+			// message_stop, Responses response.failed): streamCopyTap
+			// reports no copy error — the upstream said why itself — so
+			// StreamOutcome stayed empty, StreamCompleted() answered true,
+			// and hop health counted a failed answer as delivered (no
+			// strike, no park, sticky holds kept). The translated branch
+			// above already maps this shape to failed; native must too.
+			// copyErr != nil already recorded truncated above, which is the
+			// stronger fact.
+			res.StreamOutcome = StreamOutcomeFailed
 		}
 	} else if resp.StatusCode < 400 && !cross && isBinaryMedia(resp.Header.Get("Content-Type")) {
 		// Audio, video and other binary answers pass straight through as they

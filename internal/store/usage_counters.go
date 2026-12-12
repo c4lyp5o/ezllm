@@ -167,6 +167,12 @@ func (d *DB) ruleWindowsFor(ctx context.Context, rows []Call) (map[modelKey]wind
 				rws.Close()
 				return nil, fmt.Errorf("scan rule window: %w", err)
 			}
+			if w.tz == "instance" {
+				// "instance" is not a zone tzloc can load; it means the
+				// effective usage timezone, the same zone the rules engine
+				// reads the cap bucket in. Resolve it here, once per flush.
+				w.instanceLoc = d.usageLocation()
+			}
 			out[mk] = w
 		}
 		if err := rws.Err(); err != nil {
@@ -200,14 +206,30 @@ type modelKey struct {
 // and which timezone those buckets are aligned to.
 type windowSpec struct {
 	window string // 5h|daily|weekly|monthly
-	tz     string // IANA name or offset
+	tz     string // IANA name, offset, or "instance"
+
+	// instanceLoc is the effective usage timezone, resolved by ruleWindowsFor
+	// for a tz of "instance". The rules engine reads the cap bucket in that
+	// zone (it rewrites "instance" to UsageTZ before evaluating), so the
+	// write path must bucket increments there too — resolving "instance" in
+	// tzloc.Load fails and used to fall back to UTC, which silently bypassed
+	// daily caps between local midnight and UTC midnight.
+	instanceLoc *time.Location
 }
 
 // loc resolves the spec's timezone, defaulting to UTC if it is empty or
 // unparseable (a corrupt tz must not crash the ledger flush; UTC is the safe
 // neutral because buckets only need to be *consistent*, and a wrong-but-
-// stable boundary is recoverable while a panic is not).
+// stable boundary is recoverable while a panic is not). "instance" resolves
+// through instanceLoc, which ruleWindowsFor fills from usageLocation; a spec
+// built without it (tests) keeps the UTC fallback.
 func (w windowSpec) loc() *time.Location {
+	if w.tz == "instance" {
+		if w.instanceLoc != nil {
+			return w.instanceLoc
+		}
+		return time.UTC
+	}
 	if w.tz == "" {
 		return time.UTC
 	}

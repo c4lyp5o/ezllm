@@ -50,6 +50,11 @@ type Combo struct {
 	Hops            []ComboHop    `json:"hops"`
 }
 
+// MaxStickyIdleS caps sticky_idle_s at validation (one year). Beyond the
+// operator-meaningless range it is also an overflow guard: the router
+// multiplies by time.Second, which wraps negative ≳9.2e9s.
+const MaxStickyIdleS = 31_536_000
+
 // ValidStrategies is the single source of truth for strategy names.
 //
 // This list IS the validation: the schema deliberately carries no CHECK on
@@ -80,8 +85,12 @@ func ValidateCombo(c Combo) error {
 	if !valid {
 		return fmt.Errorf("strategy must be one of %v", ValidStrategies())
 	}
-	if c.StickyIdleS < 0 {
-		return errors.New("sticky_idle_s must be >= 0")
+	if c.StickyIdleS < 0 || c.StickyIdleS > MaxStickyIdleS {
+		// The cap is also an overflow guard: the router computes
+		// time.Duration(StickyIdleS)*time.Second, which wraps negative for
+		// values ≳9.2e9 and would silently un-stick every request. A year
+		// is far past any sane idle hold.
+		return fmt.Errorf("sticky_idle_s must be between 0 and %d", MaxStickyIdleS)
 	}
 	// 0 is accepted as "unset" (the JSON zero value); UpsertCombo normalises it
 	// to 1 before writing, which is also what the column CHECK allows.

@@ -54,7 +54,9 @@ func TestStatusReportsAdmission(t *testing.T) {
 	r := &Runner{MaxConcurrent: 2, MaxQueue: 3}
 	s := &Server{Runner: r, Token: "secret", Info: map[string]any{"status": "ok"}}
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
+	req := httptest.NewRequest("GET", "/status", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	s.Handler().ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), `"max_concurrent":2`) || !strings.Contains(rec.Body.String(), `"max_queue":3`) {
 		t.Fatalf("/status = %s", rec.Body.String())
 	}

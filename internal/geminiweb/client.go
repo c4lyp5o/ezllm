@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Endpoints (constants.py:Endpoint).
@@ -140,7 +141,20 @@ var (
 // New builds a client for the given cookies. Call Init before use.
 func New(c cookie) *Client {
 	reqID, sessionID := randSessionSeed()
-	return &Client{base: "https://gemini.google.com", rotateURL: rotateURL, http: &http.Client{}, cookies: c, reqID: reqID, sessionID: sessionID}
+	return &Client{base: "https://gemini.google.com", rotateURL: rotateURL, http: defaultHTTPClient(), cookies: c, reqID: reqID, sessionID: sessionID}
+}
+
+// defaultHTTPClient mirrors upstreamClient in cmd/ezllm: a clone of the
+// default transport (proxy-aware, dial/TLS-bounded) instead of a bare
+// http.Client{}, whose empty Transport ignores HTTPS_PROXY and leaves
+// connecting to the kernel timeout. No overall Timeout: generations stream
+// unboundedly and per-call deadlines ride the caller's context.
+func defaultHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 100
+	tr.MaxIdleConnsPerHost = 20
+	tr.IdleConnTimeout = 90 * time.Second
+	return &http.Client{Transport: tr}
 }
 
 // NewFromKey parses a stored credential row (the two-line cookie pair) into

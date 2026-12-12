@@ -3,6 +3,7 @@ package agybridge
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -43,8 +44,17 @@ func TestRunnerRefusesWhenTheQueueIsFull(t *testing.T) {
 func TestStatusReportsAdmissionWithTheCache(t *testing.T) {
 	r := &Runner{MaxConcurrent: 2, MaxQueue: 3}
 	s := &Server{Runner: r, Token: "tok", Info: map[string]any{"status": "ok"}}
+	// /status carries operator detail (paths, versions, runtime) and is
+	// token-gated like every other bridge endpoint; /healthz stays public.
+	rec0 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec0, httptest.NewRequest("GET", "/status", nil))
+	if rec0.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /status = %d, want 401", rec0.Code)
+	}
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
+	req := httptest.NewRequest("GET", "/status", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	s.Handler().ServeHTTP(rec, req)
 	body := rec.Body.String()
 	for _, want := range []string{`"max_concurrent":2`, `"max_queue":3`, `"conversation_cache"`} {
 		if !strings.Contains(body, want) {

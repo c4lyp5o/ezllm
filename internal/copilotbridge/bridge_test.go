@@ -251,7 +251,9 @@ func TestStatusServesRunnerStats(t *testing.T) {
 	r := &Runner{Bin: "/nonexistent", MaxConcurrent: 3}
 	s := &Server{Runner: r, Token: "t", Info: map[string]any{"status": "ok"}}
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
+	req := httptest.NewRequest("GET", "/status", nil)
+	req.Header.Set("Authorization", "Bearer t")
+	s.Handler().ServeHTTP(rec, req)
 	var got map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	rt, _ := got["runtime"].(map[string]any)

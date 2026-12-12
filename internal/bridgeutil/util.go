@@ -20,14 +20,32 @@ type TailBuffer struct {
 
 const tailLines = 40
 
-// Add appends a line, dropping the oldest past the limit.
+// maxTailBytes bounds the WHOLE tail, not just the line count: 40 lines at
+// a 1 MiB scanner cap joined into an error string is 40 MiB of client-facing
+// (and ledger) text. 64 KiB keeps the diagnostic head/tail of a failure
+// readable without the error becoming the payload.
+const maxTailBytes = 64 << 10
+
+// Add appends a line, dropping the oldest past the line and byte limits.
 func (t *TailBuffer) Add(line string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.lines = append(t.lines, line)
-	if len(t.lines) > tailLines {
-		t.lines = t.lines[len(t.lines)-tailLines:]
+	if len(line) > maxTailBytes {
+		line = line[:maxTailBytes]
 	}
+	t.lines = append(t.lines, line)
+	// Drop oldest until both bounds hold, but always keep the newest line.
+	for len(t.lines) > 1 && (len(t.lines) > tailLines || tailBytes(t.lines) > maxTailBytes) {
+		t.lines = t.lines[1:]
+	}
+}
+
+func tailBytes(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		n += len(l) + len(" | ")
+	}
+	return n
 }
 
 // Tail joins the kept lines with " | " ("" when nothing was written).

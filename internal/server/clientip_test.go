@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -159,5 +160,30 @@ func TestLoginLimiterIgnoresSpoofedForwardedFor(t *testing.T) {
 	}
 	if code := loginFrom(h, "203.0.113.99", "wrong"); code != http.StatusTooManyRequests {
 		t.Fatalf("rotating X-Forwarded-For without a trusted proxy = %d, want 429", code)
+	}
+}
+
+// Everyone behind a reverse proxy shares its socket address, so a limit on
+// that address is a limit on every visitor: failures spread over a few
+// outside addresses must not lock the owner out of signing in.
+func TestLoginLimiterOthersBehindProxyCannotLockOutOwner(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {}, func(o *Options) {
+		o.TrustedProxies = mustProxies(t, "192.0.2.0/24")
+	})
+	setupDashboard(t, h, "owner-lockout-password")
+	clearLoginAttempts("192.0.2.1")
+	defer clearLoginAttempts("192.0.2.1")
+	for a := 1; a <= 10; a++ {
+		ip := fmt.Sprintf("198.51.100.%d", a)
+		clearLoginAttempts(ip)
+		defer clearLoginAttempts(ip)
+		for i := 0; i < maxLoginAttempts; i++ {
+			loginFrom(h, ip, "wrong")
+		}
+	}
+	clearLoginAttempts("203.0.113.77")
+	defer clearLoginAttempts("203.0.113.77")
+	if code := loginFrom(h, "203.0.113.77", "owner-lockout-password"); code != http.StatusOK {
+		t.Fatalf("owner after 50 failures from 10 other addresses = %d, want 200", code)
 	}
 }

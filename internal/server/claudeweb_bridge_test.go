@@ -189,6 +189,26 @@ func TestClaudeWebBridgeChatStream(t *testing.T) {
 	}
 }
 
+// A streaming request whose completion fails BEFORE any delta (dead
+// session) must answer with the real HTTP status, not 200 + an SSE error
+// event: the router failovers on status, and a committed 200 cannot be
+// retried elsewhere. Regression: headers were written immediately.
+func TestClaudeWebBridgeStreamFailureBeforeFirstDeltaKeepsStatus(t *testing.T) {
+	mock := &claudeWebMock{complet: func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"error":{"type":"authentication_error","message":"dead session"}}`)
+	}}
+	b, id, _ := claudeWebFixture(t, mock)
+	w := claudeWebReq(t, b, "POST", claudeWebBridgePrefix+"/chat/completions",
+		`{"model":"claude-opus-4.6","messages":[{"role":"user","content":"hi"}],"stream":true}`, id)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("code = %d, want 401 (status must survive for failover); body=%s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "data: {") {
+		t.Errorf("an SSE error event was emitted after committing 200: %s", w.Body.String())
+	}
+}
+
 func TestClaudeWebBridgeChatNonStream(t *testing.T) {
 	mock := &claudeWebMock{complet: func(w http.ResponseWriter, _ *http.Request) { claudeWebSSE(w, "answer") }}
 	b, id, _ := claudeWebFixture(t, mock)

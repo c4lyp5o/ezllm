@@ -24,7 +24,7 @@ import (
 // RPC + StreamGenerate frames) and a real temp sqlite DB with one enabled
 // gemini-web account, then drives the bridge exactly like the adapter does.
 
-func bridgeMockUpstream(t *testing.T, statusCode int, genFrames string) *httptest.Server {
+func bridgeMockUpstream(t *testing.T, statusCode int, genFrames string, genStatus ...int) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -58,6 +58,11 @@ func bridgeMockUpstream(t *testing.T, statusCode int, genFrames string) *httptes
 			http.SetCookie(w, &http.Cookie{Name: "__Secure-1PSIDTS", Value: "fresh-ts"})
 			fmt.Fprint(w, "[]")
 		case strings.Contains(r.URL.Path, "StreamGenerate"):
+			if len(genStatus) > 0 && genStatus[0] != 0 {
+				w.WriteHeader(genStatus[0])
+				fmt.Fprint(w, "upstream unavailable")
+				return
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, genFrames)
 		default:
@@ -94,7 +99,12 @@ func genFrame(text string, completed bool, final string) string {
 
 func newBridgeFixture(t *testing.T, genFrames string) (*geminiWebBridge, int64, *httptest.Server) {
 	t.Helper()
-	up := bridgeMockUpstream(t, 1000, genFrames)
+	return newBridgeFixtureGenStatus(t, genFrames, 0)
+}
+
+func newBridgeFixtureGenStatus(t *testing.T, genFrames string, genStatus int) (*geminiWebBridge, int64, *httptest.Server) {
+	t.Helper()
+	up := bridgeMockUpstream(t, 1000, genFrames, genStatus)
 	dir := t.TempDir()
 	db, err := store.Open(context.Background(), store.Options{
 		Path: filepath.Join(dir, "t.sqlite"), BatchSize: 4, BatchWait: 10 * time.Millisecond,
@@ -194,6 +204,23 @@ func TestBridgeChatStream(t *testing.T) {
 	if !strings.Contains(body, `"content":"Hel"`) || !strings.Contains(body, `"content":"lo "`) ||
 		!strings.Contains(body, `"content":"world"`) {
 		t.Errorf("delta tails missing: %s", body)
+	}
+}
+
+// A streaming request whose generation fails BEFORE any delta must answer
+// with an HTTP error status, not 200 + an SSE error event: the router
+// failovers on status, and a committed 200 cannot be retried elsewhere.
+// Regression: headers were written immediately. A non-200 StreamGenerate
+// makes Generate fail before any delta; mapUpstreamStatus yields 502.
+func TestGeminiWebBridgeStreamFailureBeforeFirstDeltaKeepsStatus(t *testing.T) {
+	b, id, _ := newBridgeFixtureGenStatus(t, "", http.StatusServiceUnavailable)
+	w := bridgeReq(t, b, "POST", geminiWebBridgePrefix+"/chat/completions",
+		`{"model":"gemini-pro","messages":[{"role":"user","content":"hi"}],"stream":true}`, id)
+	if w.Code == http.StatusOK {
+		t.Fatalf("code = 200 (committed before the failure); body=%s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), `"object":"chat.completion.chunk"`) {
+		t.Errorf("a chunk was emitted after committing 200: %s", w.Body.String())
 	}
 }
 

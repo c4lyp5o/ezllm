@@ -26,9 +26,28 @@ var loginRateLimiter = struct {
 	attempts map[string]*loginBucket
 }{attempts: map[string]*loginBucket{}}
 
-// reserveLogin atomically accounts for attempts in progress as well as failures.
-// Expired, idle sources are swept before the bounded source table fills.
-func reserveLogin(ip string) (func(failed, succeeded bool), bool) {
+// loginKey is one limiter identity with its own failure budget.
+type loginKey struct {
+	key   string
+	limit int
+}
+
+// reserveLogin atomically accounts for attempts in progress as well as
+// failures, against EVERY identity key given: the attempt is refused when
+// any one key's bucket is spent. Callers pass the attributed sourceIP at
+// maxLoginAttempts and the socket peerIP at maxLoginPeerAttempts — with
+// the default trusted-proxy set (every private address), a LAN peer could
+// otherwise rotate forged X-Forwarded-For values and mint a fresh limiter
+// identity per guess; the peer bucket caps total guesses per socket connection
+// regardless of headers, while its higher budget keeps one abusive client
+// from locking out everyone else behind the same proxy (the M3 incident
+// TestLoginLimiterKeysOnClientBehindTrustedProxy pins). Expired, idle
+// sources are swept before the bounded source table fills.
+// sources are swept before the bounded source table fills.
+func reserveLogin(keys ...loginKey) (func(failed, succeeded bool), bool) {
+	if len(keys) == 0 {
+		return nil, false
+	}
 	loginRateLimiter.mu.Lock()
 	defer loginRateLimiter.mu.Unlock()
 	now := time.Now()
@@ -42,41 +61,82 @@ func reserveLogin(ip string) (func(failed, succeeded bool), bool) {
 		}
 		b.failures = recent
 	}
-	bucket := loginRateLimiter.attempts[ip]
-	if bucket == nil {
-		if len(loginRateLimiter.attempts) >= maxLoginSources {
-			for key, b := range loginRateLimiter.attempts {
-				prune(b)
-				if len(b.failures) == 0 && b.inFlight == 0 {
-					delete(loginRateLimiter.attempts, key)
-				}
-			}
-			if len(loginRateLimiter.attempts) >= maxLoginSources {
-				return nil, false
+	// Dedupe by key string (sourceIP == peerIP whenever no header is
+	// believed); the FIRST occurrence's limit governs.
+	uniq := keys[:1]
+	for _, k := range keys[1:] {
+		dup := false
+		for _, u := range uniq {
+			if u.key == k.key {
+				dup = true
+				break
 			}
 		}
-		bucket = &loginBucket{}
-		loginRateLimiter.attempts[ip] = bucket
+		if !dup {
+			uniq = append(uniq, k)
+		}
 	}
-	prune(bucket)
-	if len(bucket.failures)+bucket.inFlight >= maxLoginAttempts {
-		return nil, false
+	buckets := make([]*loginBucket, len(uniq))
+	for i, lk := range uniq {
+		bucket := loginRateLimiter.attempts[lk.key]
+		if bucket == nil {
+			if len(loginRateLimiter.attempts) >= maxLoginSources {
+				for key, b := range loginRateLimiter.attempts {
+					prune(b)
+					if len(b.failures) == 0 && b.inFlight == 0 {
+						delete(loginRateLimiter.attempts, key)
+					}
+				}
+				if len(loginRateLimiter.attempts) >= maxLoginSources {
+					return nil, false
+				}
+			}
+			bucket = &loginBucket{}
+			loginRateLimiter.attempts[lk.key] = bucket
+		}
+		prune(bucket)
+		if len(bucket.failures)+bucket.inFlight >= lk.limit {
+			return nil, false
+		}
+		buckets[i] = bucket
 	}
-	bucket.inFlight++
+	for _, b := range buckets {
+		b.inFlight++
+	}
 	return func(failed, succeeded bool) {
 		loginRateLimiter.mu.Lock()
 		defer loginRateLimiter.mu.Unlock()
-		bucket.inFlight--
-		if succeeded {
-			bucket.failures = nil
-		}
-		if failed {
-			bucket.failures = append(bucket.failures, time.Now())
-		}
-		if bucket.inFlight == 0 && len(bucket.failures) == 0 && loginRateLimiter.attempts[ip] == bucket {
-			delete(loginRateLimiter.attempts, ip)
+		for i, b := range buckets {
+			b.inFlight--
+			if succeeded {
+				b.failures = nil
+			}
+			if failed {
+				b.failures = append(b.failures, time.Now())
+			}
+			if b.inFlight == 0 && len(b.failures) == 0 && loginRateLimiter.attempts[uniq[i].key] == b {
+				delete(loginRateLimiter.attempts, uniq[i].key)
+			}
 		}
 	}, true
+}
+
+// maxLoginPeerAttempts bounds total sign-in guesses per socket peer across
+// all attributed sources behind it (see reserveLogin): 5× the per-source
+// budget — rotation buys at most this many guesses per 15 minutes, while
+// ordinary multi-client proxy traffic stays far below it.
+const maxLoginPeerAttempts = 5 * maxLoginAttempts
+
+// loginIdentity is the pair of limiter keys for a sign-in attempt: the
+// attributed client address at the per-source budget and the socket peer
+// at the aggregate budget. See reserveLogin.
+func (s *Server) loginIdentity(r *http.Request) []loginKey {
+	src := loginKey{key: s.sourceIP(r), limit: maxLoginAttempts}
+	peer := loginKey{key: s.peerIP(r), limit: maxLoginPeerAttempts}
+	if src.key == peer.key {
+		return []loginKey{src}
+	}
+	return []loginKey{src, peer}
 }
 
 // bcryptSlots bounds concurrent password hashing across login, setup and
@@ -143,8 +203,20 @@ func normalizeSetupCode(s string) string {
 	}, strings.TrimSpace(s))
 }
 
+// cookieSecure decides the session cookie's Secure flag. X-Forwarded-Proto
+// is honored ONLY when the socket peer is a trusted proxy (the same gate
+// sourceIP applies to X-Forwarded-For): honored from any peer, a direct
+// client could force Secure off (cookie then rides plain HTTP to a
+// downgrade redirect) or on (breaking its own http session) at will.
+func (s *Server) cookieSecure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return s.peerIsTrusted(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := s.cookieSecure(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "ezllm_session",
 		Value:    token,
@@ -180,8 +252,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "server_error", "dashboard authentication unavailable")
 		return
 	}
-	ip := s.sourceIP(r)
-	finishLogin, allowed := reserveLogin(ip)
+	finishLogin, allowed := reserveLogin(s.loginIdentity(r)...)
 	if !allowed {
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many attempts; try again later")
 		return
@@ -232,7 +303,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	succeeded = true
-	s.log.Info("dashboard password set via first-boot setup", "ip", ip)
+	s.log.Info("dashboard password set via first-boot setup", "ip", s.sourceIP(r), "peer", s.peerIP(r))
 	token, err := s.db.DashboardLogin(r.Context(), in.Password)
 	if err != nil {
 		s.writeStoreErr(w, err)
@@ -252,8 +323,7 @@ func (s *Server) handleDashboardLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "server_error", "dashboard authentication unavailable")
 		return
 	}
-	ip := s.sourceIP(r)
-	finishLogin, allowed := reserveLogin(ip)
+	finishLogin, allowed := reserveLogin(s.loginIdentity(r)...)
 	if !allowed {
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many login attempts; try again later")
 		return
@@ -322,7 +392,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: "ezllm_session", Value: "", Path: "/admin", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure: s.cookieSecure(r),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -138,6 +138,15 @@ var childEnvDrop = map[string]bool{
 // tuning (CLAUDE_CODE_*, DISABLE_*, e.g. DISABLE_TELEMETRY) minus the drop
 // list. ANTHROPIC_* (API keys, base URL) and CLAUDE_CONFIG_DIR never pass.
 func childEnvAllowed(key string) bool {
+	return EnvAllowed(key)
+}
+
+// EnvAllowed reports whether an environment variable may be inherited by a
+// Claude CLI child (see childEnvAllowed). Exported for the boot-time login
+// probe in cmd/ezllm, which must apply the same filter instead of passing
+// the full process environment (EZLLM_MASTER_KEY et al.) to `claude auth
+// status`.
+func EnvAllowed(key string) bool {
 	switch {
 	case childEnvPass[key], strings.HasPrefix(key, "LC_"):
 		return true

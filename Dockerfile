@@ -15,7 +15,11 @@
 # Runs on the BUILD host's platform and cross-compiles for the target
 # (TARGETARCH, set by buildx): an arm64 image never compiles under QEMU, and the
 # runtime stage below has no RUN step, so it needs no emulation either.
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+# Builder pinned to the exact Go patch in go.mod's toolchain (floating
+# 1.27-alpine would silently move the build under a release). Bump both
+# together; for full reproducibility pin by digest:
+#   docker buildx imagetools inspect golang:1.27.5-alpine
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 ARG TARGETARCH
 # The git ref the dashboard's doc links open (internal/server/version.go DocsRef).
 ARG DOCS_REF=master
@@ -55,6 +59,8 @@ RUN apk add --no-cache file >/dev/null 2>&1 \
 # glibc binary (ldd: libstdc++.so.6, libgcc_s.so.1) and fails to exec on plain
 # base with "error while loading shared libraries: libstdc++.so.6" — the bridge
 # boots, reports cli=unknown, and every turn fails. Measured 2026-11-05.
+# Pin by digest at release time (docker buildx imagetools inspect
+# gcr.io/distroless/cc-debian12:nonroot) — distroless publishes no patch tags.
 FROM gcr.io/distroless/cc-debian12:nonroot
 
 COPY --from=builder /out/ezllm /app/ezllm

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -716,5 +717,30 @@ func TestUnsupportedAPIForModelFailsOver(t *testing.T) {
 	}
 	if len(res.Attempts) != 1 || !strings.Contains(res.Attempts[0].Note, "[protocol_unsupported]") {
 		t.Errorf("attempt trail = %+v, want the refused hop with its cause", res.Attempts)
+	}
+}
+
+// errTransportFake is a minimal net.Error (Timeout/Temporary false) wrapped
+// the way http.Client wraps dial failures.
+type errTransportFake struct{}
+
+func (errTransportFake) Error() string   { return "dial tcp: connection refused" }
+func (errTransportFake) Timeout() bool   { return false }
+func (errTransportFake) Temporary() bool { return false }
+
+// A header timeout on a POST is ambiguous — the upstream may have generated
+// (and billed) and only the response was slow. Replaying the full body on
+// the same hop would spend twice for one answer, so DeadlineExceeded is not
+// replayable for non-idempotent methods. Transport faults before headers
+// and idempotent methods stay replayable.
+func TestRetryableReplayDeadlineExceeded(t *testing.T) {
+	if retryableReplay(context.DeadlineExceeded, http.MethodPost) {
+		t.Error("DeadlineExceeded on POST must not replay — the upstream may have billed already")
+	}
+	if !retryableReplay(context.DeadlineExceeded, http.MethodGet) {
+		t.Error("DeadlineExceeded on GET must stay replayable (idempotent)")
+	}
+	if !retryableReplay(&url.Error{Op: "Post", Err: errTransportFake{}}, http.MethodPost) {
+		t.Error("a plain transport fault on POST must stay replayable")
 	}
 }

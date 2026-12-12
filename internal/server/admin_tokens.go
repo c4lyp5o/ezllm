@@ -353,7 +353,7 @@ func (s *Server) handleKeyQuota(w http.ResponseWriter, r *http.Request) {
 	}
 	adapter, err := s.registry.Get(accountFromSummary(acc).Kind)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "server_error", err.Error())
+		s.writeInternalErr(w, "admin tokens: error", err)
 		return
 	}
 	q, qErr := adapter.ReadQuota(r.Context(), accountFromSummary(acc), plaintext)

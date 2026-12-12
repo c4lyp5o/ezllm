@@ -45,6 +45,24 @@ func TestProtectRestoreRoundTripsByteIdentical(t *testing.T) {
 	}
 }
 
+// NUL-bearing input bails out of protect entirely: restore() parses
+// \x00N\x00 as a placeholder, so source NULs that happen to spell a valid
+// span index would be substituted with span text. No placeholders are
+// minted and the bytes pass through untouched.
+func TestProtectBailsOnNULInput(t *testing.T) {
+	in := "see /var/log/app.log \x000\x00 done, exactly 45% covered"
+	masked, spans := protect(in)
+	if masked != in || len(spans) != 0 {
+		t.Fatalf("protect(NUL input) = %q, %v spans; want input untouched, no spans", masked, spans)
+	}
+	// And restore must fail OPEN on the bailed text (unknown placeholder),
+	// so the caller discards any rewrite and keeps the original bytes —
+	// never a substitution.
+	if _, ok := restore(masked, spans); ok {
+		t.Fatal("restore accepted NUL-bearing text with no spans — substitution risk")
+	}
+}
+
 func TestProtectLeavesOrdinaryProseAlone(t *testing.T) {
 	// Over-protection is a real failure mode: if every word became a span,
 	// caveman could never compress anything. Plain English must stay editable.

@@ -11,7 +11,27 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.5.0**
+**Current: v2.5.1**
+
+## v2.5.1 — 2026-12-12
+
+Fixes from a full review. No schema change (still v39). Config: `upstream_header_timeout`
+is new and off by default; `usage_timezone` also takes a fixed offset such as `+08:00`.
+
+- **Sign-in:** the session cookie believes `X-Forwarded-Proto` only from a trusted proxy.
+- **Secrets:** with a master key set, boot also seals the management key and notification
+  secrets that were saved before the key existed.
+- **Routing:** every retry counts against the account's rate limit; a POST that timed out
+  waiting for headers is not sent twice; a stalled error body no longer holds up
+  failover; a native stream that ends in an error event counts as failed.
+- **Bridges:** `/status` needs the bridge key; a long stderr line can't stall a CLI; a web
+  bridge that fails before its first word keeps its real status, so failover works.
+- **Gemini API:** every error is in Google's shape, and a slow upload is cut off.
+- **Translation and compression:** text and images keep their order; malformed tool
+  arguments are refused, not replaced with `{}`; headroom, ansi and caveman no longer
+  change certain inputs.
+- **Admin:** `base_url` and custom headers are checked when saved; 500s no longer show
+  internal errors; a backup restore is size-limited.
 
 ## v2.5.0 — 2026-12-09
 

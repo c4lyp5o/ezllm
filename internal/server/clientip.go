@@ -94,6 +94,33 @@ func (s *Server) isTrustedProxy(a netip.Addr) bool {
 	return false
 }
 
+// peerIP is the socket peer address, unforgeable by request headers. It is
+// logged next to sourceIP, never used as a limiter key: behind a reverse
+// proxy every visitor shares it, so a budget on it would let a few outside
+// addresses lock everyone out of signing in.
+func (s *Server) peerIP(r *http.Request) string {
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		peer = host
+	}
+	if pa, err := netip.ParseAddr(peer); err == nil {
+		return pa.Unmap().String()
+	}
+	return peer
+}
+
+// peerIsTrusted reports whether the socket peer is a configured reverse
+// proxy — the gate for believing X-Forwarded-Proto (cookie Secure), which
+// unlike X-Forwarded-For was previously honored from ANY peer.
+func (s *Server) peerIsTrusted(r *http.Request) bool {
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		peer = host
+	}
+	pa, err := netip.ParseAddr(peer)
+	return err == nil && s.isTrustedProxy(pa)
+}
+
 // sourceIP is the caller address: the key of the sign-in rate limiter and the
 // ledger's calls.ip. X-Forwarded-For is believed ONLY when the socket peer is
 // a trusted proxy; then it is walked right to left past trusted hops and the

@@ -218,6 +218,16 @@ func (s *Server) writeStoreErr(w http.ResponseWriter, err error) {
 	}
 }
 
+// writeInternalErr answers 500 with a generic message and logs the real
+// error server-side. Raw err.Error() in a 500 body leaks store/upstream
+// internals (paths, schema text) to any authenticated caller; typed
+// validation/conflict errors keep their messages via writeStoreErr and
+// the explicit 4xx sites.
+func (s *Server) writeInternalErr(w http.ResponseWriter, what string, err error) {
+	s.log.Error(what, "err", err)
+	writeErr(w, http.StatusInternalServerError, "server_error", "internal error")
+}
+
 func looksLikeValidation(err error) bool {
 	msg := strings.ToLower(err.Error())
 	for _, p := range []string{"required", "must be", "must not", "invalid"} {

@@ -320,7 +320,11 @@ func (c *Client) Generate(ctx context.Context, opts GenerateOptions, onDelta fun
 	}
 	defer resp.Body.Close()
 
-	var snippet []byte
+	// Non-nil empty slice: consumeSSE only captures into a non-nil snippet
+	// (it cannot distinguish "capture nothing" from "capture, saw nothing
+	// yet"), and a nil one silently disabled the status>=400 body capture
+	// classify depends on for its snippet — the undebuggable-400 case.
+	snippet := []byte{}
 	var serverAssist string
 	_, completed, perr := consumeSSE(resp.Body, func(delta string) {
 		res.Text += delta

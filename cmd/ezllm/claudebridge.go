@@ -216,7 +216,18 @@ func claudeLoginCheckOn(ctx context.Context, goos, bin, dir string) (state, plan
 	actx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(actx, bin, "auth", "status")
-	cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+dir)
+	// Same env allowlist as bridge turns (claudebridge.EnvAllowed): the
+	// probe runs the same binary, and the full process environment would
+	// hand it EZLLM_MASTER_KEY and every provider credential for no reason.
+	// HOME is deliberately NOT overridden: the probe checks the operator's
+	// real login in dir, unlike per-turn children.
+	env := make([]string, 0, 16)
+	for _, kv := range os.Environ() {
+		if key, _, ok := strings.Cut(kv, "="); ok && claudebridge.EnvAllowed(key) {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "CLAUDE_CONFIG_DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil && !(mac && strings.Contains(strings.ToLower(string(out)), `"loggedin": false`)) {
 		return "unverified", "claude auth status failed"

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // The bridge-check surface: what `ezllm bridge-check copilot` runs before a CLI
@@ -45,7 +46,10 @@ type Preflight struct {
 // --no-auto-update a CLI hands over to the newest release unpacked in its cache,
 // so after a rollback it would report a version that turns do not run.
 func CLIVersion(bin string) string {
-	out, err := exec.Command(bin, "--version", "--no-auto-update").Output()
+	// Bounded: a hung CLI must report "unknown", not hang the boot check.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--version", "--no-auto-update").Output()
 	if err != nil {
 		return "unknown"
 	}

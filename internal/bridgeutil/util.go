@@ -1,8 +1,10 @@
 package bridgeutil
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,14 +20,32 @@ type TailBuffer struct {
 
 const tailLines = 40
 
-// Add appends a line, dropping the oldest past the limit.
+// maxTailBytes bounds the WHOLE tail, not just the line count: 40 lines at
+// a 1 MiB scanner cap joined into an error string is 40 MiB of client-facing
+// (and ledger) text. 64 KiB keeps the diagnostic head/tail of a failure
+// readable without the error becoming the payload.
+const maxTailBytes = 64 << 10
+
+// Add appends a line, dropping the oldest past the line and byte limits.
 func (t *TailBuffer) Add(line string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.lines = append(t.lines, line)
-	if len(t.lines) > tailLines {
-		t.lines = t.lines[len(t.lines)-tailLines:]
+	if len(line) > maxTailBytes {
+		line = line[:maxTailBytes]
 	}
+	t.lines = append(t.lines, line)
+	// Drop oldest until both bounds hold, but always keep the newest line.
+	for len(t.lines) > 1 && (len(t.lines) > tailLines || tailBytes(t.lines) > maxTailBytes) {
+		t.lines = t.lines[1:]
+	}
+}
+
+func tailBytes(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		n += len(l) + len(" | ")
+	}
+	return n
 }
 
 // Tail joins the kept lines with " | " ("" when nothing was written).
@@ -33,6 +53,55 @@ func (t *TailBuffer) Tail() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return strings.Join(t.lines, " | ")
+}
+
+// maxDrainLine bounds what DrainLines keeps of one stderr line (the first
+// 1 MiB, the same cap the bridge runners' scanners used). The drain itself
+// is not bounded by it — see DrainLines.
+const maxDrainLine = 1 << 20
+
+// DrainLines reads r line by line into tb until EOF. It replaces the
+// bufio.Scanner drains the bridge runners used for a child's stderr: a
+// scanner stops forever at the first line longer than its token cap, the
+// pipe fills, and the CLI blocks writing stderr while holding the bridge
+// slot until timeout (Codex shipped exactly that: default 64 KiB cap, no
+// Buffer call). DrainLines never stops early — an over-long line is kept
+// truncated and draining continues, so the child can always make progress.
+func DrainLines(r io.Reader, tb *TailBuffer) {
+	br := bufio.NewReaderSize(r, 64*1024)
+	var line []byte
+	kept := 0 // bytes of the current line kept so far (capped)
+	flush := func() {
+		if len(line) > 0 {
+			tb.Add(string(line))
+		}
+		line = line[:0]
+		kept = 0
+	}
+	for {
+		piece, err := br.ReadSlice('\n')
+		if len(piece) > 0 {
+			if kept < maxDrainLine {
+				n := min(len(piece), maxDrainLine-kept)
+				line = append(line, piece[:n]...)
+				kept += n
+			}
+			// A piece ending in \n completes the line.
+			if piece[len(piece)-1] == '\n' {
+				text := strings.TrimSuffix(string(line), "\n")
+				tb.Add(strings.TrimSuffix(text, "\r"))
+				line = line[:0]
+				kept = 0
+			}
+		}
+		switch err {
+		case nil, bufio.ErrBufferFull:
+			continue
+		default:
+			flush() // final unterminated line, if any
+			return
+		}
+	}
 }
 
 // WriteJSONBytes answers with an already-encoded JSON body.

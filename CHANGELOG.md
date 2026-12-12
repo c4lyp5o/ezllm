@@ -4,6 +4,41 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.5.1 — Fixes from a full review
+
+- **The session cookie trusts `X-Forwarded-Proto` only from a trusted proxy.** Any client
+  could set the header and turn the cookie's Secure flag on or off. Direct TLS still
+  makes it Secure.
+- **A master key now seals every stored secret at boot.** Only provider keys were sealed;
+  the management key and notification channel secrets saved before the key existed stayed
+  in plain text.
+- **Retries count against the account's rate limit.** Each retry used to be free, so an
+  account could get up to four times its limit. A POST that timed out waiting for headers
+  is no longer sent again, because the provider may already have answered and charged
+  for it. An error body that stalls is dropped after 5 seconds instead of holding up
+  failover. New, off by default: `upstream_header_timeout`.
+- **A failed stream counts as failed.** A native stream that ended in its own error event
+  counted as delivered, so a broken hop was never parked. Daily caps in the instance time
+  zone now count in that zone, not in UTC.
+- **Bridges:** `/status` needs the bridge key; a stderr line over 64 KiB no longer stalls
+  the CLI; the Claude login check gets only the allowed environment variables; the
+  Copilot version check times out; Antigravity's CLI is stopped once it has answered; the
+  Claude and Gemini web bridges keep a failure's real status when it comes before the
+  first word.
+- **The Gemini API answers every error in Google's shape,** including a key without the
+  `infer` role, and cuts off a slow upload as the other endpoints do.
+- **Translation:** text and images keep their order; malformed tool arguments are refused
+  instead of replaced with `{}`; a `developer` message becomes the instructions; an image
+  in an assistant turn stays in that turn.
+- **Compression:** headroom skips JSON with a repeated key, ansi no longer deletes
+  Nerd Font icons, and caveman leaves text with NUL bytes alone.
+- **Admin:** `base_url` and custom headers are checked when an account is saved;
+  `sticky_idle_s` is capped at one year; 500 answers no longer show internal errors; the
+  usage log keeps up to 512 bytes of an error; restoring a backup is size-limited;
+  `usage_timezone` takes a fixed offset such as `+08:00`.
+- **Build:** the Docker builder is pinned to Go 1.27.5, the time zone database is built
+  in, and CI runs the race detector on six packages.
+
 ## v2.5.0 — Subscription bridges at API parity
 
 - **GPT and MAI models on Copilot answer at the API's verbosity.** The CLI asked them for

@@ -44,26 +44,49 @@ func ansi(msgs []any, opts map[string]any) []any {
 }
 
 var (
-	oscSeq     = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)") // window title, hyperlinks
-	eraseLine  = regexp.MustCompile("\x1b\\[2K")                            // clear the whole line
-	eraseToEOL = regexp.MustCompile("\x1b\\[0?K")                           // clear to end of line
-	csiSeq     = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")             // colour, cursor, erase
-	charsetSeq = regexp.MustCompile("\x1b[()*+][0-9A-Za-z]")                // charset designation
-	escSeq     = regexp.MustCompile("\x1b[@-Z\\\\-_]")                      // other two-byte escapes
+	oscSeq = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)") // window title, hyperlinks
+	// Unterminated OSC (no BEL/ST before the next ESC or EOF): the title
+	// text after ESC] is not displayed either, so strip to the boundary
+	// instead of leaking it as content.
+	oscUnterminated = regexp.MustCompile("\x1b\\][^\x07\x1b]*")
+	eraseLine       = regexp.MustCompile("\x1b\\[2K")                // clear the whole line
+	eraseToEOL      = regexp.MustCompile("\x1b\\[0?K")               // clear to end of line
+	csiSeq          = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]") // colour, cursor, erase
+	charsetSeq      = regexp.MustCompile("\x1b[()*+][0-9A-Za-z]")    // charset designation
+	escSeq          = regexp.MustCompile("\x1b[@-Z\\\\-_]")          // other two-byte escapes
 )
 
 // Private-use runes stand in for the erase sequences while a line replays.
-const (
-	markEraseLine  = '\uE000'
-	markEraseToEOL = '\uE001'
-)
+// The pair is chosen per render from a small PUA range: U+E000/U+E001
+// occurring naturally in tool output (nerd-font icons, symbol fonts) must
+// not replay as erase commands and get deleted. pickMarkers returns two
+// runes absent from the input, or (”, 0) when the range is exhausted —
+// the caller then skips the engine entirely.
+func pickMarkers(text string) (line, eol rune) {
+	for _, cand := range []rune{'\uE000', '\uE001', '\uE002', '\uE003', '\uE004', '\uE005', '\uFFF0', '\uFFF1'} {
+		if strings.ContainsRune(text, cand) {
+			continue
+		}
+		if line == 0 {
+			line = cand
+			continue
+		}
+		return line, cand
+	}
+	return 0, 0
+}
 
 // renderTerminal strips escape sequences, then replays each line's carriage
 // returns and backspaces the way a terminal would: \r returns the cursor to
 // column 0, \b moves it left one, and later characters overwrite earlier
 // ones (a shorter overwrite leaves the old tail visible, as on screen).
 func renderTerminal(text string) string {
+	markEraseLine, markEraseToEOL := pickMarkers(text)
+	if markEraseLine == 0 {
+		return text // every candidate marker occurs in the input: keep bytes
+	}
 	text = oscSeq.ReplaceAllString(text, "")
+	text = oscUnterminated.ReplaceAllString(text, "")
 	// Erase-line sequences act on what the line already shows, so they are
 	// replayed with \r and \b below instead of being stripped first: progress
 	// bars redraw with "\r\x1b[2K", and stripping it left the old bar's tail.

@@ -218,6 +218,32 @@ func TestExhaustedAccountIsSkippedSoComboFailsOver(t *testing.T) {
 	}
 }
 
+// Every DIAL charges the account budget, including same-hop retries: with a
+// budget of 2 and retries=3, a persistently-503 hop must be dialed exactly
+// twice, then the retry reserve refuses and the request ends — before, the
+// loop dialed retries+1 times against a budget that was charged once.
+func TestRetriesChargeTheAccountBudgetPerDial(t *testing.T) {
+	var hits int32
+	up := countingStub(t, http.StatusServiceUnavailable, `{"error":"boom"}`, &hits)
+	defer up.Close()
+
+	d := newDispatcher()
+	d.SetRetries(3)
+	d.SetLimiter(ratelimit.New(nil))
+
+	rt := rateRoute(up.URL, "day", 100, 2, time.Minute) // budget of TWO dials
+	req, body := reqWithBody(`{"model":"day","messages":[]}`)
+	rec := httptest.NewRecorder()
+	_, _, err := d.ForwardCandidates(context.Background(), rec, req, []Route{rt}, body)
+	var rl *RateLimited
+	if !errors.As(err, &rl) {
+		t.Fatalf("err = %v, want *RateLimited (429 budget refusal once the dials are spent)", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Errorf("upstream hits = %d, want exactly 2 (one per budgeted dial)", got)
+	}
+}
+
 // When EVERY hop is out of budget the request is refused locally — and the
 // upstream is never contacted, which is the whole point: the provider's ceiling
 // stops us spending a request to be told what we already know.

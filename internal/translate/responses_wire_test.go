@@ -99,6 +99,26 @@ func TestChatToResponsesTable(t *testing.T) {
 			},
 		},
 		{
+			name: "developer message becomes instructions, not dropped",
+			in:   `{"model":"m","max_tokens":8,"messages":[{"role":"developer","content":"be terse"},{"role":"user","content":"hi"}]}`,
+			check: func(t *testing.T, out map[string]any) {
+				if out["instructions"] != "be terse" {
+					t.Errorf("instructions = %v, want the developer message text", out["instructions"])
+				}
+			},
+		},
+		{
+			name: "developer after system does not displace instructions",
+			in:   `{"model":"m","max_tokens":8,"messages":[{"role":"system","content":"sys"},{"role":"developer","content":"dev"},{"role":"user","content":"hi"}]}`,
+			check: func(t *testing.T, out map[string]any) {
+				// Legacy rule, same as a second system message: the first
+				// system/developer turn wins the instructions slot.
+				if out["instructions"] != "sys" {
+					t.Errorf("instructions = %v, want first", out["instructions"])
+				}
+			},
+		},
+		{
 			name: "second system message is dropped",
 			in:   `{"model":"m","max_tokens":8,"messages":[{"role":"system","content":"first"},{"role":"system","content":"second"}]}`,
 			check: func(t *testing.T, out map[string]any) {

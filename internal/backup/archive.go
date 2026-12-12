@@ -24,6 +24,11 @@ import (
 	"github.com/c4lyp5o/ezllm/internal/store"
 )
 
+// maxRestoreDBBytes bounds the decompressed ezllm.sqlite member at restore
+// (16 GiB: far beyond any real ledger, finite enough that a crafted archive
+// cannot fill the disk). Metadata members are bounded separately at 64 KiB.
+const maxRestoreDBBytes = 16 << 30
+
 type Manifest struct {
 	Format         string `json:"format"`
 	Version        int    `json:"format_version"`
@@ -144,7 +149,11 @@ func extract(ctx context.Context, path, secret, dest string) (Manifest, error) {
 		return manifest, err
 	}
 	defer gz.Close()
-	tr := tar.NewReader(gz)
+	// Cap the whole decompressed stream too: the trailing discard-drains
+	// below would otherwise expand an arbitrary gzip bomb after the tar
+	// EOF. Legit archives are the 4 members plus padding — this bound is
+	// unreachable for them.
+	tr := tar.NewReader(&io.LimitedReader{R: gz, N: maxRestoreDBBytes + (1 << 20)})
 	seen := map[string]bool{}
 	for {
 		header, err := tr.Next()
@@ -170,7 +179,27 @@ func extract(ctx context.Context, path, secret, dest string) (Manifest, error) {
 		if err != nil {
 			return manifest, err
 		}
-		_, copyErr := io.Copy(out, contextReader{ctx, tr})
+		// Bound every member's decompressed size: metadata by the 64KiB
+		// rule above, the database by maxRestoreDBBytes. The tar header's
+		// Size is checked against the cap up front, and the copy reads at
+		// most Size+1 bytes so a member that outgrows its header (or the
+		// cap) fails instead of filling the disk.
+		limit := header.Size
+		if header.Name == "ezllm.sqlite" {
+			if limit > maxRestoreDBBytes {
+				_ = out.Close()
+				return manifest, errors.New("backup database member exceeds restore size cap")
+			}
+		} else if limit > 65536 {
+			// Unreachable today (the header check above already refused),
+			// kept so the copy bound below is self-evidently finite.
+			_ = out.Close()
+			return manifest, errors.New("oversized archive member")
+		}
+		written, copyErr := io.Copy(out, io.LimitReader(contextReader{ctx, tr}, limit+1))
+		if copyErr == nil && written > limit {
+			copyErr = errors.New("archive member outgrew its declared size")
+		}
 		syncErr := out.Sync()
 		closeErr := out.Close()
 		if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
@@ -180,7 +209,7 @@ func extract(ctx context.Context, path, secret, dest string) (Manifest, error) {
 	if len(seen) != 4 {
 		return manifest, errors.New("incomplete backup")
 	}
-	if _, err = io.Copy(io.Discard, contextReader{ctx, gz}); err != nil {
+	if _, err = io.Copy(io.Discard, io.LimitReader(contextReader{ctx, gz}, maxRestoreDBBytes+(1<<20))); err != nil {
 		return manifest, err
 	}
 	if _, err = io.Copy(io.Discard, contextReader{ctx, dec}); err != nil {

@@ -163,6 +163,10 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			db.closeConns()
 			return nil, fmt.Errorf("store: encrypt existing provider keys: %w", err)
 		}
+		if err := db.migrateEncryptSecrets(ctx); err != nil {
+			db.closeConns()
+			return nil, fmt.Errorf("store: encrypt existing secrets: %w", err)
+		}
 	}
 	if err := db.EnsureDashboardPassword(ctx); err != nil {
 		db.closeConns()

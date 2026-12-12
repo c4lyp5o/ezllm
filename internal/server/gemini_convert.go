@@ -172,6 +172,17 @@ func geminiToChat(model string, g geminiRequest, stream bool) (map[string]any, b
 							n++
 							id = "call_" + strconv.Itoa(n)
 						}
+					} else if q := open[name]; len(q) > 0 {
+						// An explicit-id response ANSWERS that call: take
+						// its id out of the open queue so a later id-less
+						// response for the same name cannot re-match the
+						// already-answered call (duplicate tool_call_id).
+						for i, oid := range q {
+							if oid == id {
+								open[name] = append(q[:i], q[i+1:]...)
+								break
+							}
+						}
 					}
 					out := string(p.FunctionResponse.Response)
 					if out == "" {
@@ -409,6 +420,15 @@ func chatToGemini(raw []byte, thoughts bool) (map[string]any, error) {
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return nil, err
 	}
+	// An upstream error body unmarshals cleanly into an empty resp; without
+	// this check it would render as a successful empty candidate. Surface
+	// the raw body so finish() can carry its message via geminiError.
+	var errResp struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(raw, &errResp) == nil && len(errResp.Error) > 0 && len(resp.Choices) == 0 {
+		return nil, &geminiUpstreamError{body: raw}
+	}
 	var parts []any
 	finish := ""
 	if len(resp.Choices) > 0 {
@@ -455,6 +475,12 @@ func contentText(c any) string {
 	}
 	return ""
 }
+
+// geminiUpstreamError carries an upstream error body through chatToGemini
+// so the writer can render its message instead of a generic one.
+type geminiUpstreamError struct{ body []byte }
+
+func (e *geminiUpstreamError) Error() string { return "upstream error body" }
 
 // geminiError rewrites an OpenAI-shaped error body into Google's shape,
 // keeping the HTTP status.
@@ -509,6 +535,11 @@ type geminiStream struct {
 	finish   string
 	usage    map[string]any
 	calls    map[int]*pendingCall
+	// failed: an upstream error payload arrived mid-stream and was emitted
+	// as the terminal element. finish() must not then append final() — a
+	// success-shaped candidate after the error, inside the same JSON
+	// array, reads as part of the failed answer.
+	failed bool
 }
 
 type pendingCall struct {
@@ -543,6 +574,7 @@ func (g *geminiStream) chunk(data []byte) []map[string]any {
 		return nil
 	}
 	if len(c.Error) > 0 {
+		g.failed = true
 		return []map[string]any{{"error": c.Error}}
 	}
 	if c.ID != "" {

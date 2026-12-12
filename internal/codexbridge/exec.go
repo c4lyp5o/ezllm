@@ -107,11 +107,10 @@ func (r *Runner) runExec(ctx context.Context, req Request, sink func(Delta) erro
 		return Result{}, &NativeError{Status: 503, Type: "api_error", Code: "binary_missing",
 			Message: "codex-bridge: cannot start the Codex CLI: " + err.Error()}
 	}
+	// DrainLines, not a Scanner: a scanner stops at its first over-long
+	// line, the pipe fills, and the CLI blocks on stderr holding the slot.
 	go func() {
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			tb.Add(sc.Text())
-		}
+		bridgeutil.DrainLines(stderr, tb)
 	}()
 	stop := context.AfterFunc(ctx, func() { bridgeutil.KillGroup(cmd) })
 	defer stop()

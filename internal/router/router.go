@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/c4lyp5o/ezllm/internal/provider"
@@ -1133,6 +1134,91 @@ func rotate(start uint64, routes []proxy.Route) []proxy.Route {
 	return append(out, routes[:start]...)
 }
 
+// ── strategy-state sweeps (L11) ─────────────────────────────────────────────
+//
+// blockCursors, lastGood, hopUse and keyTurns key in-process state by
+// combo/account identity and previously never evicted: entries for deleted
+// or renamed combos/accounts leaked for the life of the process, and a
+// recreated same-name combo inherited stale scores/stickiness. There is no
+// background goroutine by house style; instead MarkHopGood (called per
+// combo-served request) bumps an insert counter, and every sweepEvery
+// inserts the resolver runs one opportunistic sweep:
+//
+//   - lastGood: entries older than lastGoodMaxAge are dead stickiness.
+//   - hopUse: entries whose decayed score is ~0 carry no signal.
+//   - blockCursors / keyTurns: entries whose combo/account no longer
+//     exists (definitive store.ErrNotFound only; any other error keeps
+//     the entry). Skipped when the Resolver has no catalog.
+//
+// Losing state to a sweep is safe by the same argument as losing it to a
+// restart: strategies fall back to position order for one request.
+
+const (
+	sweepEvery      = 1024
+	lastGoodMaxAge  = 24 * time.Hour
+	hopUseColdScore = 0.01
+)
+
+var strategySweepOps atomic.Int64
+
+// maybeSweepStrategyState runs the sweep when the insert counter lapses.
+func (r *Resolver) maybeSweepStrategyState() {
+	if strategySweepOps.Add(1)%sweepEvery != 0 {
+		return
+	}
+	r.sweepStrategyState(context.Background(), time.Now())
+}
+
+func (r *Resolver) sweepStrategyState(ctx context.Context, now time.Time) {
+	lastGood.Range(func(k, v any) bool {
+		if e, ok := v.(lastGoodEntry); ok && now.Sub(e.at) > lastGoodMaxAge {
+			lastGood.Delete(k)
+		}
+		return true
+	})
+	hopUse.Range(func(k, v any) bool {
+		if e, ok := v.(*useEntry); ok {
+			e.mu.Lock()
+			cold := e.decayed(now) < hopUseColdScore
+			e.mu.Unlock()
+			if cold {
+				hopUse.Delete(k)
+			}
+		}
+		return true
+	})
+	if r.catalog == nil {
+		return
+	}
+	blockCursors.Range(func(k, v any) bool {
+		e, ok := v.(*blockEntry)
+		if !ok || e == nil {
+			return true
+		}
+		e.mu.Lock()
+		name := e.combo
+		e.mu.Unlock()
+		if name == "" {
+			return true // never advanced: no identity to check yet
+		}
+		if _, err := r.catalog.ComboByName(ctx, name); errors.Is(err, store.ErrNotFound) {
+			blockCursors.Delete(k)
+			lastGood.Delete(name)
+		}
+		return true
+	})
+	keyTurns.Range(func(k, v any) bool {
+		id, ok := k.(int64)
+		if !ok {
+			return true
+		}
+		if acct, err := r.catalog.AccountByID(ctx, id); errors.Is(err, store.ErrNotFound) || (err == nil && acct == nil) {
+			keyTurns.Delete(k)
+		}
+		return true
+	})
+}
+
 // lastGood remembers which hop last ANSWERED a request, per combo NAME.
 //
 // Keyed by name, not id, because the only writer is the success path in the
@@ -1172,6 +1258,7 @@ func (r *Resolver) MarkHopGood(comboName string, rt proxy.Route) {
 		model:     rt.Model,
 		at:        time.Now(),
 	})
+	r.maybeSweepStrategyState()
 }
 
 // MarkHopBad reports a hop-attributable failure (429/5xx/transport, or a

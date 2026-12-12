@@ -280,12 +280,48 @@ VALUES (?,?,?,?,1)`, accountID, label, hint, stored)
 
 // migrateEncryptProviderKeys rewrites legacy plaintext provider_keys rows to
 // encrypted form when a master key is configured. Idempotent: already-encrypted
-// rows (cryptoPrefix) are skipped.
+// rows (cryptoPrefix) are skipped. Kept as the named entry point for the
+// provider-keys column; migrateEncryptSecrets covers every secret column.
 func (d *DB) migrateEncryptProviderKeys(ctx context.Context) error {
+	return d.migrateEncryptColumn(ctx, "provider_keys", "key_plain", false, true)
+}
+
+// migrateEncryptSecrets seals every secret column that can hold plaintext
+// written before a master key was configured. Until this ran at boot, only
+// provider_keys migrated; the management key and notification channel
+// secrets encrypted on write only, so enabling a master key left them in
+// plaintext indefinitely.
+//
+// Unlike provider_keys, an undecryptable ciphertext here does NOT fail the
+// boot: the lazy readers (openManagementKey/openSecrets) already error
+// per-row, and one channel sealed under a rotated-out key must not brick
+// the whole gateway. Plaintext is still sealed; only the hard verify is
+// scoped to provider keys, preserving the pre-existing boot contract
+// (TestRotateMasterKeyIsAllOrNothing relies on Open succeeding with the old
+// key when a channel row is foreign-sealed).
+func (d *DB) migrateEncryptSecrets(ctx context.Context) error {
+	if err := d.migrateEncryptColumn(ctx, "accounts", "management_key_plain", true, false); err != nil {
+		return err
+	}
+	return d.migrateEncryptColumn(ctx, "notification_channels", "secrets", true, false)
+}
+
+// migrateEncryptColumn rewrites plaintext values in table.column to
+// encrypted form. table/column are internal constants, never user input.
+// skipEmpty leaves NULL/” untouched instead of encrypting the empty string.
+// verifyExisting fails when an already-encrypted value will not decrypt
+// under the configured key (provider keys: a wrong master key must fail
+// the boot); without it such rows are left untouched for their lazy
+// readers to report.
+func (d *DB) migrateEncryptColumn(ctx context.Context, table, column string, skipEmpty, verifyExisting bool) error {
 	if d.crypto == nil {
 		return nil
 	}
-	rows, err := d.r.QueryContext(ctx, `SELECT id, key_plain FROM provider_keys`)
+	q := fmt.Sprintf(`SELECT id, %s FROM %s`, column, table)
+	if skipEmpty {
+		q += fmt.Sprintf(` WHERE %s IS NOT NULL AND %s <> ''`, column, column)
+	}
+	rows, err := d.r.QueryContext(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -301,8 +337,10 @@ func (d *DB) migrateEncryptProviderKeys(ctx context.Context) error {
 			return err
 		}
 		if strings.HasPrefix(r.plain, cryptoPrefix) {
-			if _, err := d.crypto.Decrypt(r.plain); err != nil {
-				return fmt.Errorf("store: cannot decrypt provider key %d — wrong master key? %w", r.id, err)
+			if verifyExisting {
+				if _, err := d.crypto.Decrypt(r.plain); err != nil {
+					return fmt.Errorf("store: cannot decrypt %s.%s row %d — wrong master key? %w", table, column, r.id, err)
+				}
 			}
 			continue
 		}
@@ -311,13 +349,14 @@ func (d *DB) migrateEncryptProviderKeys(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	upd := fmt.Sprintf(`UPDATE %s SET %s = ? WHERE id = ?`, table, column)
 	for _, r := range pending {
 		enc, err := d.crypto.Encrypt(r.plain)
 		if err != nil {
 			return err
 		}
 		if err := d.WithWriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE provider_keys SET key_plain = ? WHERE id = ?`, enc, r.id)
+			_, err := tx.ExecContext(ctx, upd, enc, r.id)
 			return err
 		}); err != nil {
 			return err

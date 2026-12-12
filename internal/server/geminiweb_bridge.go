@@ -348,10 +348,44 @@ func (b *geminiWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 	}
 
 	fl, _ := w.(http.Flusher)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+	// Headers are delayed until the first emit: a Generate failure before
+	// any delta must keep its real HTTP status so the router can fail
+	// over — a committed 200 cannot. Same rule as bridgeutil.ChatChunks.
+	started := false
+	begin := func() {
+		if started {
+			return
+		}
+		started = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+	}
+	// roleSent tracks the opening role chunk separately: headers commit on
+	// the first delta, but the wire shape historically opens with
+	// role:"assistant" before any content — keep that order, just later.
+	roleSent := false
 	emit := func(role, content, finish string) {
+		begin()
+		if !roleSent {
+			roleSent = true
+			roleChunk := map[string]any{
+				"id":      chatID,
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model.Name,
+				"choices": []any{map[string]any{
+					"index":         0,
+					"delta":         map[string]any{"role": "assistant", "content": ""},
+					"finish_reason": "",
+				}},
+			}
+			data, _ := json.Marshal(roleChunk)
+			fmt.Fprintf(w, "data: %s\n\n", data)
+			if fl != nil {
+				fl.Flush()
+			}
+		}
 		chunk := map[string]any{
 			"id":      chatID,
 			"object":  "chat.completion.chunk",
@@ -369,13 +403,18 @@ func (b *geminiWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 			fl.Flush()
 		}
 	}
-	emit("assistant", "", "")
 	_, err = entry.client.Generate(r.Context(), opts, func(d geminiweb.Delta) {
 		if d.Text != "" {
 			emit("", d.Text, "")
 		}
 	})
 	if err != nil {
+		if !started {
+			// Nothing reached the client: answer with the failure's own
+			// status so failover can act on it.
+			writeErr(w, mapUpstreamStatus(err), "upstream_error", err.Error())
+			return
+		}
 		// Mid-stream failure: emit an OpenAI-shaped error event and stop.
 		data, _ := json.Marshal(map[string]any{"error": map[string]any{
 			"message": err.Error(), "type": "upstream_error",

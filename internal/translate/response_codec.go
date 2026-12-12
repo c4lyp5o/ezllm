@@ -298,10 +298,11 @@ func DecodeResponse(body []byte, surface provider.Surface, opts CodecOptions) (*
 				if b.ID == "" || b.Name == "" {
 					return nil, invalidResponse("invalid messages tool_use")
 				}
-				if _, err := argumentsObject(string(b.Input), b.ID); err != nil {
+				args, err := argumentsFromInput(b.Input, b.ID)
+				if err != nil {
 					return nil, invalidResponse(err.Error())
 				}
-				ir.Blocks = append(ir.Blocks, Block{Kind: BlockCall, CallID: b.ID, Name: b.Name, Arguments: argumentsFromInput(b.Input, b.ID)})
+				ir.Blocks = append(ir.Blocks, Block{Kind: BlockCall, CallID: b.ID, Name: b.Name, Arguments: args})
 			case "thinking":
 				if b.Thinking != "" {
 					ir.Blocks = append(ir.Blocks, Block{Kind: BlockReasoning, Text: b.Thinking})

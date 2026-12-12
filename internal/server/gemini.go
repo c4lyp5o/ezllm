@@ -34,11 +34,81 @@ func (s *Server) geminiAuthed(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		if token == "" {
-			s.inferAuthed(next)(w, r)
+			// s.authed writes the missing-token refusal itself, above
+			// needRole: both gates' refusals are rewritten.
+			geminiGate(s.inferAuthed, next)(w, r)
 			return
 		}
-		if r2, ok := s.authenticate(w, r, token); ok {
-			s.needRole("infer", next)(w, r2)
+		// authenticate writes its refusals itself; capture them so they
+		// can be rewritten into Gemini's shape like needRole's (geminiGate).
+		cw := &geminiErrWriter{ResponseWriter: w}
+		if r2, ok := s.authenticate(cw, r, token); ok {
+			geminiGate(func(h http.HandlerFunc) http.HandlerFunc { return s.needRole("infer", h) }, next)(w, r2)
+			return
+		}
+		if cw.status >= 400 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(cw.status)
+			_ = json.NewEncoder(w).Encode(geminiError(cw.status, cw.body.Bytes()))
+		}
+	}
+}
+
+// geminiGate runs an auth gate (authenticate/needRole write OpenAI-shaped
+// refusals via writeErr) and rewrites a refusal into Google's shape, keeping
+// the status. The gate writes into a capturing writer, but next always gets
+// the REAL writer: wrapping the handler hid the connection from
+// http.NewResponseController, so limitBodyRead's deadline silently did
+// nothing on the Gemini routes and a trickled body was never cut off.
+func geminiGate(gate func(http.HandlerFunc) http.HandlerFunc, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cw := &geminiErrWriter{ResponseWriter: w}
+		passed := false
+		gate(func(_ http.ResponseWriter, r2 *http.Request) {
+			passed = true
+			next(w, r2)
+		})(cw, r)
+		if !passed && cw.status >= 400 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(cw.status)
+			_ = json.NewEncoder(w).Encode(geminiError(cw.status, cw.body.Bytes()))
+		}
+	}
+}
+
+type geminiErrWriter struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+	done   bool
+}
+
+func (g *geminiErrWriter) WriteHeader(code int) {
+	if g.done {
+		return
+	}
+	g.done = true
+	g.status = code
+	if code < 400 {
+		g.ResponseWriter.WriteHeader(code)
+	}
+	// >=400: hold the header until geminiGate rewrites body+status.
+}
+
+func (g *geminiErrWriter) Write(p []byte) (int, error) {
+	if g.status == 0 {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.status >= 400 {
+		return g.body.Write(p)
+	}
+	return g.ResponseWriter.Write(p)
+}
+
+func (g *geminiErrWriter) Flush() {
+	if g.status < 400 {
+		if f, ok := g.ResponseWriter.(http.Flusher); ok {
+			f.Flush()
 		}
 	}
 }
@@ -104,9 +174,11 @@ func (s *Server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 		writeGeminiErr(w, http.StatusNotFound, fmt.Sprintf("method %q is not supported: use generateContent, streamGenerateContent or countTokens", action))
 		return
 	}
+	// The deadline is lifted only after a complete read (see limitBodyRead):
+	// lifted on a failed read, net/http's drain of the unread body waits on
+	// a stalled client forever and the refusal is never sent.
 	liftDeadline := limitBodyRead(w, inferenceBodyTimeout)
 	raw, tooLarge, err := readBody(r, s.maxBody)
-	liftDeadline()
 	if err != nil || tooLarge {
 		status, msg := http.StatusBadRequest, "could not read body"
 		if tooLarge {
@@ -115,6 +187,7 @@ func (s *Server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 		writeGeminiErr(w, status, msg)
 		return
 	}
+	liftDeadline()
 	var g geminiRequest
 	if err := json.Unmarshal(raw, &g); err != nil {
 		writeGeminiErr(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
@@ -307,8 +380,13 @@ func (g *geminiWriter) finish() {
 	case !g.stream:
 		resp, err := chatToGemini(g.buf.Bytes(), g.thoughts)
 		if err != nil {
+			var ue *geminiUpstreamError
+			body := []byte("the provider's answer could not be read")
+			if errors.As(err, &ue) {
+				body = ue.body
+			}
 			g.start(http.StatusBadGateway, "application/json")
-			_ = json.NewEncoder(g.w).Encode(geminiError(http.StatusBadGateway, []byte("the provider's answer could not be read")))
+			_ = json.NewEncoder(g.w).Encode(geminiError(http.StatusBadGateway, body))
 			return
 		}
 		g.start(http.StatusOK, "application/json")
@@ -321,10 +399,10 @@ func (g *geminiWriter) finish() {
 		} else if len(bytes.TrimSpace(g.line)) > 0 {
 			_, _ = g.Write([]byte("\n"))
 		}
-		if g.live {
+		if g.live && !g.conv.failed {
 			_ = g.emit(g.conv.final())
 		}
-		if g.chunks == 0 {
+		if g.chunks == 0 && !g.conv.failed {
 			_ = g.emit(g.conv.final())
 		}
 		if !g.sse {

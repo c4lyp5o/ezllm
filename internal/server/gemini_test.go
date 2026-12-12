@@ -4,12 +4,15 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // chatStub is a chat-completions upstream that records the body it got.
@@ -245,6 +248,93 @@ func TestGeminiQueryKeyIsOffByDefault(t *testing.T) {
 	}
 }
 
+// Auth refusals on the Gemini surface arrive in Google's error shape, not
+// OpenAI's (the gates write OpenAI errors; geminiAuthed rewrites them).
+func TestGeminiAuthErrorShape(t *testing.T) {
+	h := newHarness(t, (&chatStub{}).handler())
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "wrong-token", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("code = %d, want 401; body=%s", code, body)
+	}
+	if !strings.Contains(body, `"status":"UNAUTHENTICATED"`) {
+		t.Fatalf("auth error not in Gemini shape: %s", body)
+	}
+	if strings.Contains(body, `"type":"invalid_request_error"`) || strings.Contains(body, `"object":"error"`) {
+		t.Fatalf("auth error leaked the OpenAI envelope: %s", body)
+	}
+	// No token at all takes the inferAuthed path — same shape.
+	code, _, body = geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusUnauthorized || !strings.Contains(body, `"status":"UNAUTHENTICATED"`) {
+		t.Fatalf("no-token auth error: %d %s", code, body)
+	}
+}
+
+// An explicit-id function response answers its call: the id leaves the
+// open queue, so a later id-less response for the same name cannot
+// re-match the already-answered call (duplicate tool_call_id upstream).
+func TestGeminiExplicitIDResponseConsumesOpenCall(t *testing.T) {
+	body := []byte(`{"contents":[
+		{"role":"model","parts":[{"functionCall":{"id":"call_9","name":"weather","args":{"city":"Rome"}}}]},
+		{"role":"user","parts":[{"functionResponse":{"id":"call_9","name":"weather","response":{"temp":20}}}]},
+		{"role":"user","parts":[{"functionResponse":{"name":"weather","response":{"temp":21}}}]}
+	]}`)
+	var req geminiRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := geminiToChat("gpt-6-luna", req, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := out["messages"].([]any)
+	var ids []string
+	for _, m := range msgs {
+		mm := m.(map[string]any)
+		if mm["role"] == "tool" {
+			ids = append(ids, mm["tool_call_id"].(string))
+		}
+	}
+	if len(ids) != 2 || ids[0] != "call_9" || ids[1] == "call_9" {
+		t.Fatalf("tool_call_ids = %v, want call_9 once then a fresh id", ids)
+	}
+}
+
+// A mid-stream upstream error payload is the terminal element: finish()
+// must not append a success-shaped final() candidate after it.
+func TestGeminiStreamErrorSuppressesFinal(t *testing.T) {
+	stub := &chatStub{events: []string{
+		`{"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}`,
+		`{"error":{"message":"upstream died","type":"server_error"}}`,
+	}}
+	h := newHarness(t, stub.handler())
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:streamGenerateContent?alt=sse", "tok-infer", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("code = %d; body=%s", code, body)
+	}
+	if !strings.Contains(body, "upstream died") {
+		t.Fatalf("error element missing: %s", body)
+	}
+	// After the error, no candidate with finishReason may follow.
+	ei := strings.Index(body, "upstream died")
+	if strings.Contains(body[ei:], "finishReason") {
+		t.Fatalf("a final candidate was emitted after the error element: %s", body)
+	}
+}
+
+// An upstream error body on a non-streamed call must not render as a
+// successful empty candidate.
+func TestGeminiNonStreamUpstreamErrorSurfaces(t *testing.T) {
+	stub := &chatStub{reply: `{"error":{"message":"quota gone","type":"insufficient_quota"}}`}
+	h := newHarness(t, stub.handler())
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "tok-infer", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code == http.StatusOK {
+		t.Fatalf("upstream error rendered as success: %s", body)
+	}
+	if !strings.Contains(body, "quota gone") {
+		t.Fatalf("upstream message lost: %d %s", code, body)
+	}
+}
+
 // An upstream error arrives in Google's error shape with its status.
 func TestGeminiErrorShape(t *testing.T) {
 	h := newHarness(t, (&chatStub{status: http.StatusTooManyRequests}).handler())
@@ -326,5 +416,54 @@ func TestGeminiThoughtOnlyTurnIsDropped(t *testing.T) {
 	}
 	if len(msgs) != 2 {
 		t.Fatalf("messages = %d, want the two user turns: %v", len(msgs), msgs)
+	}
+}
+
+// A key without the infer role is refused in Google's shape too: the role
+// gate (needRole) writes an OpenAI-shaped 403 that geminiGate rewrites.
+func TestGeminiRoleRefusalShape(t *testing.T) {
+	h := newHarness(t, (&chatStub{}).handler())
+	if err := h.db.UpsertClientToken(context.Background(), "admin-only", "tok-admin-only", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	code, _, body := geminiDo(t, h, "/v1beta/models/up/gpt-6-luna:generateContent", "tok-admin-only", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("code = %d, want 403; body=%s", code, body)
+	}
+	if !strings.Contains(body, `"status":"PERMISSION_DENIED"`) || strings.Contains(body, `"type":"forbidden"`) {
+		t.Fatalf("role refusal not in Gemini shape: %s", body)
+	}
+}
+
+// The Gemini routes keep the slow-body deadline: the error rewriting must
+// not stand between the handler and the connection, or limitBodyRead's
+// http.NewResponseController finds no deadline to set and a client that
+// trickles its body pins the handler.
+func TestGeminiTrickledBodyIsCutOff(t *testing.T) {
+	old := inferenceBodyTimeout
+	inferenceBodyTimeout = 200 * time.Millisecond
+	defer func() { inferenceBodyTimeout = old }()
+
+	h := newHarness(t, (&chatStub{}).handler())
+	srv := httptest.NewServer(h.handler)
+	defer srv.Close()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	start := time.Now()
+	fmt.Fprint(conn, "POST /v1beta/models/up/gpt-6-luna:generateContent HTTP/1.1\r\nHost: x\r\nx-goog-api-key: tok-infer\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"conte")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no response to a stalled body (handler pinned?): %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 400 {
+		t.Fatalf("stalled body = %d, want a refusal", resp.StatusCode)
+	}
+	if el := time.Since(start); el > 3*time.Second {
+		t.Fatalf("stalled body answered after %v; the budget is 200ms", el)
 	}
 }

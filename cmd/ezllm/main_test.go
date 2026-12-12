@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/c4lyp5o/ezllm/internal/config"
 )
@@ -93,6 +94,17 @@ func TestUpstreamClientKeepsProxyAndTimeouts(t *testing.T) {
 	}
 	if tr.MaxIdleConnsPerHost != 20 {
 		t.Errorf("MaxIdleConnsPerHost = %d, want 20", tr.MaxIdleConnsPerHost)
+	}
+	if tr.ResponseHeaderTimeout != 0 {
+		t.Errorf("ResponseHeaderTimeout = %v, want 0 (off) by default — non-streamed generation delays headers to completion", tr.ResponseHeaderTimeout)
+	}
+	cfg := &config.Config{UpstreamHeaderTimeout: 10 * time.Minute}
+	tr2, ok := upstreamClient(cfg).Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("not an *http.Transport")
+	}
+	if tr2.ResponseHeaderTimeout != 10*time.Minute {
+		t.Errorf("ResponseHeaderTimeout = %v, want the configured 10m", tr2.ResponseHeaderTimeout)
 	}
 }
 

@@ -262,9 +262,11 @@ func TestCacheStatusExposesOnlyCounts(t *testing.T) {
 	if _, err := r.Run(context.Background(), simpleRequest(), nil); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Runner: r}
+	s := &Server{Runner: r, Token: "tok"}
 	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/status", nil))
+	req := httptest.NewRequest("GET", "/status", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	s.Handler().ServeHTTP(w, req)
 	var result struct {
 		Cache CacheStats `json:"fork_cache"`
 	}

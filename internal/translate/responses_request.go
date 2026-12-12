@@ -43,10 +43,13 @@ func ChatToResponses(body []byte, upstreamModel string) ([]byte, error) {
 
 	for _, m := range req.Messages {
 		switch m.Role {
-		case "system":
-			// Only the FIRST system message becomes instructions; later ones
-			// are dropped (documented — chat bodies from coding agents carry
-			// exactly one system message).
+		case "system", "developer":
+			// Only the FIRST system/developer message becomes instructions;
+			// later ones are dropped (documented — chat bodies from coding
+			// agents carry exactly one). A developer message must not fall
+			// through the switch and vanish: the IR path coalesces both
+			// roles into instructions (codec_responses.go), and silently
+			// losing an instruction changes model behaviour.
 			if out.Instructions == nil {
 				if s := chatContentText(m.Content); s != "" || m.Content != nil {
 					s := s
@@ -277,7 +280,14 @@ func newResponsesTextItem(role, content string) responsesInputItem {
 }
 
 func newResponsesImageItem(url string) responsesInputItem {
-	return responsesInputItem{kind: itemImage, imageURL: url}
+	return responsesInputItem{kind: itemImage, role: "user", imageURL: url}
+}
+
+// newResponsesImageItemForRole is newResponsesImageItem for a non-user
+// turn: an assistant image belongs inside an assistant message item, not
+// rewritten as a user turn (which also flips who "said" the image).
+func newResponsesImageItemForRole(role, url string) responsesInputItem {
+	return responsesInputItem{kind: itemImage, role: role, imageURL: url}
 }
 
 func (i responsesInputItem) MarshalJSON() ([]byte, error) {
@@ -301,16 +311,21 @@ func (i responsesInputItem) MarshalJSON() ([]byte, error) {
 			Output string `json:"output"`
 		}{"function_call_output", i.callID, i.output})
 	case itemImage:
-		// input_image is a content part: it goes inside a user message, not
-		// at the top level of input, which the Responses API refuses.
+		// input_image is a content part: it goes inside a message of the
+		// turn's own role, not at the top level of input, which the
+		// Responses API refuses.
 		type part struct {
 			Type     string `json:"type"`
 			ImageURL string `json:"image_url"`
 		}
+		role := i.role
+		if role == "" {
+			role = "user"
+		}
 		return json.Marshal(struct {
 			Role    string `json:"role"`
 			Content []part `json:"content"`
-		}{"user", []part{{"input_image", i.imageURL}}})
+		}{role, []part{{"input_image", i.imageURL}}})
 	}
 	return nil, fmt.Errorf("translate: unknown input item kind %d", i.kind)
 }

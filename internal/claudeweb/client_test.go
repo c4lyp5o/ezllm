@@ -297,6 +297,25 @@ func TestGenerateErrorStatusClassifiesFirst(t *testing.T) {
 	}
 }
 
+// A 400's body is the only diagnosis a reverse-engineered wire offers;
+// the snippet must reach classify. Regression: Generate passed a nil
+// snippet slice, consumeSSE's `*snippet != nil` gate never fired, and
+// classify always saw an empty body.
+func TestGenerateErrorStatusCarriesBodySnippet(t *testing.T) {
+	mf := &mockFetcher{
+		orgs: orgsOK,
+		complet: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(400)
+			fmt.Fprint(w, `{"error":{"message":"field ranting_mode is not allowed here"}}`)
+		},
+	}
+	c := newMock(t, mf)
+	_, err := c.Generate(context.Background(), GenerateOptions{Model: "claude-opus-4.6", Prompt: "x"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "ranting_mode") {
+		t.Fatalf("err = %v, want the upstream 400 body in the classification", err)
+	}
+}
+
 func TestPayloadParity(t *testing.T) {
 	var body map[string]any
 	mf := &mockFetcher{

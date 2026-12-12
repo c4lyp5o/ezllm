@@ -112,7 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": s.Version})
 	})
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /status", s.authed(func(w http.ResponseWriter, _ *http.Request) {
 		info := map[string]any{}
 		for k, v := range s.Info {
 			info[k] = v
@@ -128,7 +128,7 @@ func (s *Server) Handler() http.Handler {
 			info["runtime"] = st.Stats()
 		}
 		writeJSON(w, http.StatusOK, info)
-	})
+	}))
 	mux.HandleFunc("GET /v1/models", s.authed(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": s.catalog()})
 	}))

@@ -49,6 +49,9 @@ func TestLoadValid(t *testing.T) {
 	if cfg.UpstreamTimeout != 0 {
 		t.Errorf("upstream_timeout default = %v, want 0 (unbounded for streaming)", cfg.UpstreamTimeout)
 	}
+	if cfg.UpstreamHeaderTimeout != 0 {
+		t.Errorf("upstream_header_timeout default = %v, want 0 (off)", cfg.UpstreamHeaderTimeout)
+	}
 	if cfg.Ledger.BatchSize != 16 || cfg.LedgerBatchWait != 100*time.Millisecond {
 		t.Errorf("ledger = %+v / %v", cfg.Ledger, cfg.LedgerBatchWait)
 	}

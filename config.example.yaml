@@ -11,6 +11,10 @@ request_limits:
   per_client_inflight: 8
   body_memory_mib: 256
 # upstream_timeout: 0 = unbounded (streaming responses have no natural deadline)
+# upstream_header_timeout: max wait for response headers (0 = off). Bounds a hop
+# that accepts then never answers; does not bound a live stream's body. Leave
+# off unless you see header-stall hops — non-streamed generation sends headers
+# only at completion, so a short value cuts long answers.
 
 # NOTHING BELOW IS SEEDED BY DEFAULT — every uncommented entry is upserted into
 # SQLite at boot, ENABLED and with no key, so it appears in a fresh instance's

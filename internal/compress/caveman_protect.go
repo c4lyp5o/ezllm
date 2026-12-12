@@ -133,6 +133,14 @@ type span struct{ start, end int }
 // output of restore(protect(s)) is byte-identical to s — that round trip is a
 // tested invariant, because everything downstream depends on it.
 func protect(s string) (string, []string) {
+	// Bail on NUL-bearing input: restore() parses \x00N\x00 as a
+	// placeholder, so source NULs could be substituted with span text if
+	// they happen to spell a valid index (or fail the restore — safe but
+	// wasteful). No placeholders are minted here, rules see the original
+	// text, and restore's fail-open keeps the original bytes either way.
+	if strings.IndexByte(s, '\x00') >= 0 {
+		return s, nil
+	}
 	var spans []string
 	// Mask matched regions so overlapping patterns cannot double-claim bytes.
 	masked := make([]bool, len(s))

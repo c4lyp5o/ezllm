@@ -100,6 +100,12 @@ type Runner struct {
 	adm  *bridgeutil.Slots // shared admission gate (internal/bridgeutil)
 	once sync.Once
 
+	// workDir is a dedicated empty cwd for CLI children, created in init.
+	// os.TempDir() itself was the cwd before: every turn on the machine
+	// shared it, so a CLI dropping scratch files there could collide with
+	// (or be poisoned by) another tenant's leftovers.
+	workDir string
+
 	firstByteNS, firstByteN, lastByteNS atomic.Int64
 	mu                                  sync.Mutex
 	outcomes                            map[string]int64
@@ -187,7 +193,19 @@ func (r *Runner) init() {
 			n = 2
 		}
 		r.adm = bridgeutil.NewSlots(n, r.MaxQueue).Named("copilot")
+		if dir, err := os.MkdirTemp("", "ezllm-copilot-work-"); err == nil {
+			r.workDir = dir
+		}
 	})
+}
+
+// cwd is the child working directory: the dedicated scratch dir when init
+// created one, else the system temp dir (creation failed; still not a repo).
+func (r *Runner) cwd() string {
+	if r.workDir != "" {
+		return r.workDir
+	}
+	return os.TempDir()
 }
 
 // Run executes one prompt and streams assistant text deltas through delta.
@@ -259,7 +277,7 @@ func (r *Runner) run(ctx context.Context, model, effort, prompt string, delta fu
 	}
 	cmd := exec.CommandContext(ctx, r.Bin, args...)
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Dir = os.TempDir() // no repository context: this is a completion call
+	cmd.Dir = r.cwd() // no repository context: this is a completion call
 	cmd.Env = childEnv(os.Environ(), r.Home)
 	// A grandchild holding the stdout pipe must not pin Wait (and a concurrency
 	// slot) after the kill.

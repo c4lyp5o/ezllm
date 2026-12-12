@@ -143,8 +143,20 @@ func normalizeSetupCode(s string) string {
 	}, strings.TrimSpace(s))
 }
 
+// cookieSecure decides the session cookie's Secure flag. X-Forwarded-Proto
+// is honored ONLY when the socket peer is a trusted proxy (the same gate
+// sourceIP applies to X-Forwarded-For): honored from any peer, a direct
+// client could force Secure off (cookie then rides plain HTTP to a
+// downgrade redirect) or on (breaking its own http session) at will.
+func (s *Server) cookieSecure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return s.peerIsTrusted(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := s.cookieSecure(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "ezllm_session",
 		Value:    token,
@@ -180,8 +192,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "server_error", "dashboard authentication unavailable")
 		return
 	}
-	ip := s.sourceIP(r)
-	finishLogin, allowed := reserveLogin(ip)
+	finishLogin, allowed := reserveLogin(s.sourceIP(r))
 	if !allowed {
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many attempts; try again later")
 		return
@@ -232,7 +243,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	succeeded = true
-	s.log.Info("dashboard password set via first-boot setup", "ip", ip)
+	s.log.Info("dashboard password set via first-boot setup", "ip", s.sourceIP(r), "peer", s.peerIP(r))
 	token, err := s.db.DashboardLogin(r.Context(), in.Password)
 	if err != nil {
 		s.writeStoreErr(w, err)
@@ -252,8 +263,7 @@ func (s *Server) handleDashboardLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "server_error", "dashboard authentication unavailable")
 		return
 	}
-	ip := s.sourceIP(r)
-	finishLogin, allowed := reserveLogin(ip)
+	finishLogin, allowed := reserveLogin(s.sourceIP(r))
 	if !allowed {
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many login attempts; try again later")
 		return
@@ -322,7 +332,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: "ezllm_session", Value: "", Path: "/admin", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure: s.cookieSecure(r),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 )
 
 type memoryStore struct {
@@ -108,5 +109,29 @@ func TestBridgeUpdateNotificationsDefaultOn(t *testing.T) {
 	v.NotifyBridgeHeld = false
 	if v.Notify("bridge_update_blocked") || !v.Notify("bridge_updated") || !v.Notify("bridge_rolled_back") {
 		t.Fatal("notify_bridge_update_blocked=false must mute that kind alone")
+	}
+}
+
+// The instance timezone accepts fixed offsets (+08:00) exactly like rule
+// windows do, not only IANA names — a container with no zoneinfo can still
+// be configured for its local offset.
+func TestUsageTimezoneAcceptsFixedOffset(t *testing.T) {
+	v := Defaults()
+	v.UsageTZ = "+08:00"
+	if err := v.Validate(); err != nil {
+		t.Fatalf("offset usage_timezone rejected: %v", err)
+	}
+	loc := v.Location()
+	ts := time.Date(2026, 11, 15, 17, 30, 0, 0, time.UTC) // 01:30 next day at +08
+	if got := ts.In(loc).Day(); got != 16 {
+		t.Fatalf("+08:00 location day = %d, want 16 (offset must actually apply)", got)
+	}
+	v.UsageTZ = "wrong/zone"
+	if err := v.Validate(); err == nil {
+		t.Fatal("bogus zone accepted")
+	}
+	v.UsageTZ = ""
+	if err := v.Validate(); err == nil {
+		t.Fatal("empty zone accepted")
 	}
 }

@@ -156,22 +156,45 @@ func TestNewSetupCodeShape(t *testing.T) {
 }
 
 func TestDashboardLoginCookieSecureBehindProxy(t *testing.T) {
-	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
-	setupDashboard(t, h, "proxy-test-password")
-	req := httptest.NewRequest("POST", "/admin/login", strings.NewReader(`{"password":"proxy-test-password"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Forwarded-Proto", "https")
-	rec := httptest.NewRecorder()
-	h.handler.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
-	}
-	cookie, err := http.ParseSetCookie(rec.Header().Get("Set-Cookie"))
+	trusted, err := ParseTrustedProxies("private")
 	if err != nil {
-		t.Fatalf("parse cookie: %v", err)
+		t.Fatal(err)
 	}
-	if !cookie.Secure {
-		t.Fatal("cookie must be Secure when the proxy reports https")
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {}, func(o *Options) {
+		o.TrustedProxies = trusted
+	})
+	setupDashboard(t, h, "proxy-test-password")
+	cases := []struct {
+		name       string
+		remoteAddr string
+		proto      string
+		wantSecure bool
+	}{
+		{"trusted proxy reports https", "172.18.0.2:44355", "https", true},
+		{"trusted proxy reports http", "172.18.0.2:44355", "http", false},
+		// An untrusted direct peer must not be able to force the flag
+		// either way: its X-Forwarded-Proto is ignored.
+		{"untrusted peer claims https", "203.0.113.9:51234", "https", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/admin/login", strings.NewReader(`{"password":"proxy-test-password"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = tc.remoteAddr
+			req.Header.Set("X-Forwarded-Proto", tc.proto)
+			rec := httptest.NewRecorder()
+			h.handler.ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
+			}
+			cookie, err := http.ParseSetCookie(rec.Header().Get("Set-Cookie"))
+			if err != nil {
+				t.Fatalf("parse cookie: %v", err)
+			}
+			if cookie.Secure != tc.wantSecure {
+				t.Errorf("Secure = %v, want %v", cookie.Secure, tc.wantSecure)
+			}
+		})
 	}
 }
 

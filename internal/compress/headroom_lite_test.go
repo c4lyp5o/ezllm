@@ -269,3 +269,28 @@ func TestApplyHeadroomAndLite(t *testing.T) {
 		t.Error("user prose trailing spaces survived lite")
 	}
 }
+
+// Duplicate keys anywhere in the payload make columnar compaction lossy
+// (map decode keeps only the last value), so compaction must be skipped
+// and the original bytes kept — "lossless" has to stay true.
+func TestHeadroomSkipsDuplicateKeys(t *testing.T) {
+	dup := `[{"a":1,"a":2,"b":3},{"a":4,"a":5,"b":6},{"a":7,"a":8,"b":9},{"a":10,"a":11,"b":12}]`
+	if got, ok := compactTable(dup, 4); ok {
+		t.Fatalf("duplicate-key payload compacted to %q, want skip (lossy)", got)
+	}
+	// Nested duplicate in a value object also disqualifies.
+	nested := `[{"a":{"x":1,"x":2}},{"a":{"x":3,"x":4}},{"a":{"x":5,"x":6}},{"a":{"x":7,"x":8}}]`
+	if got, ok := compactTable(nested, 4); ok {
+		t.Fatalf("nested duplicate compacted to %q, want skip", got)
+	}
+	// String VALUES that look like keys must not false-positive.
+	plain := `[{"a":"a","b":"b"},{"a":"a","b":"b"},{"a":"a","b":"b"},{"a":"a","b":"b"}]`
+	if _, ok := compactTable(plain, 4); !ok {
+		t.Fatal("plain homogeneous payload no longer compacts")
+	}
+	// Arrays as values with repeated strings are not keys.
+	arrs := `[{"a":[1,1,1]},{"a":[2,2,2]},{"a":[3,3,3]},{"a":[4,4,4]}]`
+	if _, ok := compactTable(arrs, 4); !ok {
+		t.Fatal("array values false-positived as duplicate keys")
+	}
+}

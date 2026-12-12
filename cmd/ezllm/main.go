@@ -21,6 +21,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	// Embed the IANA tz database: usage/rules timezones load via
+	// time.LoadLocation, which on Windows (no system zoneinfo) rejects
+	// every named zone. ~450 KiB; the distroless image has no zoneinfo
+	// either, so this also covers the container.
+	_ "time/tzdata"
 
 	"github.com/c4lyp5o/ezllm/internal/codexbridge"
 	"github.com/c4lyp5o/ezllm/internal/config"
@@ -605,6 +610,9 @@ func upstreamClient(cfg *config.Config) *http.Client {
 	tr.MaxIdleConns = 100
 	tr.MaxIdleConnsPerHost = 20
 	tr.IdleConnTimeout = 90 * time.Second
+	if cfg.UpstreamHeaderTimeout > 0 {
+		tr.ResponseHeaderTimeout = cfg.UpstreamHeaderTimeout
+	}
 	return &http.Client{Transport: tr, Timeout: cfg.UpstreamTimeout, CheckRedirect: provider.SameOriginRedirect}
 }
 

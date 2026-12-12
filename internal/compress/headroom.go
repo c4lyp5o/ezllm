@@ -49,6 +49,67 @@ func headroom(msgs []any, opts map[string]any) []any {
 	})
 }
 
+// hasDuplicateKeys reports whether any JSON object in s repeats a key.
+// Token-level walk with explicit state: inside an object, tokens alternate
+// key/value — a string token seen while expecting a key is a key. decoder.
+// Token surfaces every key in order (duplicates included), unlike the map
+// decode used for compaction, which keeps only the last value per key.
+func hasDuplicateKeys(s string) bool {
+	dec := json.NewDecoder(strings.NewReader(s))
+	type frame struct {
+		seen      map[string]bool
+		expectKey bool // object frames only; arrays ignore
+		isObject  bool
+	}
+	var stack []frame
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false // malformed was gated by json.Valid earlier
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				stack = append(stack, frame{seen: map[string]bool{}, expectKey: true, isObject: true})
+			case '[':
+				stack = append(stack, frame{})
+			case '}', ']':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+				}
+				// A closed container is a VALUE in its parent object.
+				if len(stack) > 0 && stack[len(stack)-1].isObject {
+					stack[len(stack)-1].expectKey = true
+				}
+			}
+		case string:
+			if len(stack) > 0 {
+				top := &stack[len(stack)-1]
+				if top.isObject && top.expectKey {
+					if top.seen[t] {
+						return true
+					}
+					top.seen[t] = true
+					top.expectKey = false
+					continue
+				}
+				if top.isObject {
+					top.expectKey = true // this string was the value
+				}
+			}
+		default:
+			// Numbers, bools, null: values in an object flip expectation.
+			if len(stack) > 0 {
+				top := &stack[len(stack)-1]
+				if top.isObject {
+					top.expectKey = true
+				}
+			}
+		}
+	}
+}
+
 // compactTable rewrites a homogeneous JSON-array payload into the columnar
 // wire form. ok=false = leave this content alone (see skip rules above).
 func compactTable(content string, minRows int) (string, bool) {
@@ -68,6 +129,12 @@ func compactTable(content string, minRows int) (string, bool) {
 		return "", false
 	}
 	if len(rows) < minRows {
+		return "", false
+	}
+	if hasDuplicateKeys(trimmed) {
+		// Map decode keeps only the LAST value per key, so columnar form
+		// would silently drop earlier duplicates — the "lossless" claim
+		// fails. Detect at token level and keep the original bytes.
 		return "", false
 	}
 

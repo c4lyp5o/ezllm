@@ -85,6 +85,31 @@ func TestRuleRejectsCaptureReference(t *testing.T) {
 	}
 }
 
+// Legit U+E000/U+E001 (nerd-font icons, symbol fonts) in the input must
+// not replay as erase commands and be deleted: markers are picked absent
+// from the input.
+func TestRenderTerminalPreservesLiteralPUAMarkers(t *testing.T) {
+	in := "icon \ue000\ue001 ok"
+	if got := renderTerminal(in); got != in {
+		t.Errorf("renderTerminal(%q) = %q, want untouched", in, got)
+	}
+	// With a real erase sequence present, the literal marker still survives.
+	in2 := "bar\r\x1b[2Kicon \ue000done"
+	want2 := "icon \ue000done"
+	if got := renderTerminal(in2); got != want2 {
+		t.Errorf("renderTerminal(%q) = %q, want %q", in2, got, want2)
+	}
+}
+
+// An OSC sequence never terminated (no BEL/ST) must not leak its title
+// text as content.
+func TestRenderTerminalUnterminatedOSCStripped(t *testing.T) {
+	in := "before\x1b]0;window title without end"
+	if got := renderTerminal(in); got != "before" {
+		t.Errorf("renderTerminal(%q) = %q, want title stripped", in, got)
+	}
+}
+
 // Progress bars redraw with \r plus erase-line; the old bar must not show.
 func TestRenderTerminalEraseLine(t *testing.T) {
 	for in, want := range map[string]string{

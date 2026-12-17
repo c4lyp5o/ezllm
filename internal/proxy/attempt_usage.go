@@ -55,7 +55,8 @@ func discardAttempt(ctx context.Context, resp *http.Response, rt Route, res Resu
 		TS: start, AccountID: rt.Account.ID, Account: rt.Account.Namespace, KeyID: rt.KeyID, KeyHint: rt.KeyHint,
 		Model: rt.Model, Alias: rt.Alias, Surface: usageSurface(rt.Surface), Status: res.Status, Stream: res.Stream,
 		Totalms: msPtr(time.Since(start)), EndpointID: res.EndpointID, UpstreamModel: res.UpstreamModel,
-		TokensIn: usage.In, TokensOut: usage.Out, TokensCachedRead: usage.CachedRead, TokensCachedWrite: usage.CachedWrite, ReasoningTokens: usage.Reasoning, RawUsage: store.RawJSON(usage.Raw),
+		UpstreamRequestID: res.UpstreamRequestID,
+		TokensIn:          usage.In, TokensOut: usage.Out, TokensCachedRead: usage.CachedRead, TokensCachedWrite: usage.CachedWrite, ReasoningTokens: usage.Reasoning, RawUsage: store.RawJSON(usage.Raw),
 		Translated: rt.EffectiveWire() != rt.Surface, Err: "upstream attempt discarded before delivery",
 	})
 }

@@ -15,13 +15,16 @@ type CallEvent struct {
 	TTFTMs  *int64 `json:"ttft_ms,omitempty"`
 	TotalMs *int64 `json:"total_ms,omitempty"`
 	// SlotWaitMs is a subscription bridge's wait for a CLI slot (v37).
-	SlotWaitMs  *int64 `json:"slot_wait_ms,omitempty"`
-	TokensIn    int64  `json:"tokens_in"`
-	TokensOut   int64  `json:"tokens_out"`
-	CachedRead  int64  `json:"tokens_cached_read"`
-	CachedWrite int64  `json:"tokens_cached_write"`
-	Reasoning   int64  `json:"reasoning_tokens"`
-	Saved       int64  `json:"tokens_saved"`
+	SlotWaitMs *int64 `json:"slot_wait_ms,omitempty"`
+	// The provider's own request ids (v40).
+	UpstreamRequestID string `json:"upstream_request_id,omitempty"`
+	FailedRequestIDs  string `json:"failed_request_ids,omitempty"`
+	TokensIn          int64  `json:"tokens_in"`
+	TokensOut         int64  `json:"tokens_out"`
+	CachedRead        int64  `json:"tokens_cached_read"`
+	CachedWrite       int64  `json:"tokens_cached_write"`
+	Reasoning         int64  `json:"reasoning_tokens"`
+	Saved             int64  `json:"tokens_saved"`
 	// SavedNotional is what a REJECTED rewrite would have saved. It is the only
 	// number that proves the compression pipeline ran and declined, so the feed
 	// can show "held back" instead of a bare 0 that reads as "never ran".
@@ -114,6 +117,9 @@ func EventFromCall(c Call) CallEvent {
 		Compression:   c.CompressionProfile, Applied: c.CompressionApplied,
 		Translated: c.Translated,
 		Err:        c.Err,
+
+		UpstreamRequestID: c.UpstreamRequestID,
+		FailedRequestIDs:  c.FailedRequestIDs,
 	}
 	if c.TTFTms != nil {
 		v := *c.TTFTms

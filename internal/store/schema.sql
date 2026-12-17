@@ -263,6 +263,8 @@ CREATE TABLE IF NOT EXISTS calls (
   raw_usage      TEXT,
   endpoint_id    TEXT,                           -- x-opencode-endpoint-id
   upstream_model TEXT,                           -- x-opencode-upstream-model-id
+  upstream_request_id TEXT NOT NULL DEFAULT '',  -- v40: provider's id for the served response; '' = none sent
+  failed_request_ids  TEXT NOT NULL DEFAULT '',  -- v40: ids of the responses that did not serve
   compression_profile TEXT NOT NULL DEFAULT '',
   compression_applied INTEGER NOT NULL DEFAULT 0,
   prompt_tokens_pre   INTEGER NOT NULL DEFAULT 0,

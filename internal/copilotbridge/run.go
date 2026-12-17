@@ -268,7 +268,9 @@ func (r *Runner) run(ctx context.Context, model, effort, prompt string, delta fu
 	// No --allow-tool: without a permission grant the CLI cannot run its own
 	// agent tools, so a stray tool attempt is denied rather than executed
 	// against the ezllm host. That is the safe default for a chat surface.
-	args := []string{"-s", "--output-format=json", "--no-ask-user"}
+	// --no-auto-update: without it the CLI hands over to the newest release in
+	// its cache, past the version the updater pinned or blocked.
+	args := []string{"-s", "--output-format=json", "--no-ask-user", "--no-auto-update"}
 	if model != "" && model != "auto" {
 		args = append(args, "--model", model)
 	}

@@ -178,6 +178,7 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 	call.StreamOutcome = streamOutcomeLabel(res, clientGone)
 	call.TTFTms, call.Totalms, call.SlotWaitms = res.TTFTms, res.Totalms, res.SlotWaitms
 	call.EndpointID, call.UpstreamModel = res.EndpointID, res.UpstreamModel
+	call.UpstreamRequestID, call.FailedRequestIDs = res.UpstreamRequestID, res.FailedRequestIDs
 	applyUsage(&call, res.Usage)
 	if res.ResponseID != "" && call.TurnID != "" {
 		s.turnChain.remember(call.Client, res.ResponseID, call.TurnID)

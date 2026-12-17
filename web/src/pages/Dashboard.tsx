@@ -332,6 +332,8 @@ function CallDetail({ r }: { r: RecentCall }) {
     ['time', r.ts], ['client', r.client || '–'], ['surface', r.surface],
     ['provider · combo', [r.account, r.alias].filter(Boolean).join(' · ') || '–'],
     ['caller address', r.ip || '–'],
+    ['provider request id', r.upstream_request_id || '–'],
+    ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
   ];
   const link = `/requests?${new URLSearchParams({ account: r.account, model: r.model, range: '24h' })}`;
   return (

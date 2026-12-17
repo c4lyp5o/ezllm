@@ -55,6 +55,7 @@ func newTwoUpstream(t *testing.T, badQuota bool, opts ...func(*Options)) *twoUps
 		}
 		b, _ := io.ReadAll(r.Body)
 		tu.badHits = append(tu.badHits, string(b))
+		w.Header().Set("x-request-id", "req-bad")
 		if badQuota {
 			w.WriteHeader(http.StatusTooManyRequests)
 		}
@@ -68,6 +69,7 @@ func newTwoUpstream(t *testing.T, badQuota bool, opts ...func(*Options)) *twoUps
 		}
 		b, _ := io.ReadAll(r.Body)
 		tu.goodHits = append(tu.goodHits, string(b))
+		w.Header().Set("x-request-id", "req-good")
 		w.Write([]byte(`{"ok":true,"model":"from-good"}`))
 	}))
 

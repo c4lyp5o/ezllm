@@ -92,7 +92,8 @@ func TestExportStreamsCompleteLedger(t *testing.T) {
 	// And each row kept its projection shape.
 	row := doc.Ledger[0]
 	for _, k := range []string{"ts", "client", "surface", "alias", "account", "model", "status", "stream",
-		"ttft_ms", "total_ms", "tokens_in", "tokens_out", "cached_read", "cached_write", "reasoning"} {
+		"ttft_ms", "total_ms", "tokens_in", "tokens_out", "cached_read", "cached_write", "reasoning",
+		"upstream_request_id", "failed_request_ids"} {
 		if _, ok := row[k]; !ok {
 			t.Errorf("ledger row lost field %q — the projection drifted", k)
 		}

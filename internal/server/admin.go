@@ -537,7 +537,8 @@ const callsCols = `ts, client, COALESCE(ip, '') AS ip, surface, alias, account, 
        COALESCE(session_id, ''), msg_count, tool_count, req_bytes,
        COALESCE(block_pos, 0),
        COALESCE(translated, 0),
-       COALESCE(err, ''), slot_wait_ms`
+       COALESCE(err, ''), slot_wait_ms,
+       upstream_request_id, failed_request_ids`
 
 // scanCalls maps rows projected with callsCols into the row shape the
 // dashboard and the requests explorer share.
@@ -550,11 +551,12 @@ func scanCalls(rows *sql.Rows) ([]map[string]any, error) {
 		var saved, applied, rulesFired, contextPre, contextSaved int
 		var notional, msgCount, toolCount, reqBytes, blockPos int
 		var translated int
-		var prefixSHA, sessionID, profile, errText string
+		var prefixSHA, sessionID, profile, errText, requestID, failedIDs string
 		if err := rows.Scan(&ts, &client, &ip, &surface, &alias, &account, &model, &status,
 			&ttft, &total, &tin, &tout, &cread, &cwrite, &reasoning,
 			&saved, &profile, &applied, &rulesFired, &contextPre, &contextSaved,
-			&notional, &prefixSHA, &sessionID, &msgCount, &toolCount, &reqBytes, &blockPos, &translated, &errText, &slotWait); err != nil {
+			&notional, &prefixSHA, &sessionID, &msgCount, &toolCount, &reqBytes, &blockPos, &translated, &errText, &slotWait,
+			&requestID, &failedIDs); err != nil {
 			return nil, err
 		}
 		out = append(out, map[string]any{
@@ -564,7 +566,10 @@ func scanCalls(rows *sql.Rows) ([]map[string]any, error) {
 			// subscription-bridge wait for a CLI slot, inside total_ms (v37);
 			// null for other upstreams and for rows written before v37.
 			"slot_wait_ms": slotWait,
-			"tin":          tin, "tout": tout, "cread": cread, "cwrite": cwrite,
+			// the provider's own request ids (v40); "" when it sent none.
+			"upstream_request_id": requestID,
+			"failed_request_ids":  failedIDs,
+			"tin":                 tin, "tout": tout, "cread": cread, "cwrite": cwrite,
 			"reasoning": reasoning,
 			// saved = tokens that ACTUALLY shipped shorter; saved_notional =
 			// what a rejected rewrite would have saved (tuning data, never in

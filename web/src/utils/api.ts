@@ -426,6 +426,10 @@ export type RecentCall = {
   /** Subscription-bridge wait for a CLI slot, inside total_ms (schema v37).
    *  null for other providers and for older rows. */
   slot_wait_ms?: number | null;
+  /** The provider's request ids (schema v40): the served response's, and those
+   *  of the responses that did not serve. Empty when the provider sent none. */
+  upstream_request_id?: string;
+  failed_request_ids?: string;
   saved: number; compression: string; applied: boolean; contextPre?: number; contextSaved?: number;
   // alias = the combo name (or "ns/model" for a direct route); err = the
   // verbatim ledger err column, with the leading `[<cause>]` marker when the
@@ -453,6 +457,7 @@ export type FeedRow = {
   status: number; stream?: boolean; ttft_ms?: number; total_ms?: number;
   /** Subscription-bridge wait for a CLI slot, inside total_ms (schema v37). */
   slotWaitMs?: number;
+  upstream_request_id?: string; failed_request_ids?: string;
   tin: number; tout: number; cread?: number; cwrite?: number; reasoning?: number; saved: number;
   /** What a REJECTED rewrite would have saved. Non-zero while `applied` is
    *  false is the proof the pipeline ran and declined (usually the minimum
@@ -486,6 +491,8 @@ export function normalizeFeedRow(raw: any): FeedRow {
     ttft_ms: raw.ttft_ms == null ? undefined : num(raw.ttft_ms),
     total_ms: raw.total_ms == null ? undefined : num(raw.total_ms),
     slotWaitMs: raw.slot_wait_ms == null ? undefined : num(raw.slot_wait_ms),
+    upstream_request_id: raw.upstream_request_id ? String(raw.upstream_request_id) : undefined,
+    failed_request_ids: raw.failed_request_ids ? String(raw.failed_request_ids) : undefined,
     tin: num(raw.tin ?? raw.tokens_in), tout: num(raw.tout ?? raw.tokens_out),
     cread: num(raw.cread ?? raw.tokens_cached_read),
     cwrite: num(raw.cwrite ?? raw.tokens_cached_write),

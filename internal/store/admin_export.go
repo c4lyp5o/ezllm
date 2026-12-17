@@ -59,7 +59,8 @@ func (d *DB) ExportLedgerRows(ctx context.Context) (*sql.Rows, error) {
 	return d.r.QueryContext(ctx, `
 SELECT ts, client, surface, alias, account, model, status, stream,
        ttft_ms, total_ms, tokens_in, tokens_out, tokens_cached_read,
-       tokens_cached_write, reasoning_tokens, status
+       tokens_cached_write, reasoning_tokens, status,
+       upstream_request_id, failed_request_ids
 FROM calls ORDER BY id DESC`)
 }
 
@@ -71,8 +72,10 @@ func ScanExportRow(rows *sql.Rows) (map[string]any, error) {
 	var status, stream int
 	var ttft, total, tin, tout, cread, cwrite, reasoning sql.NullInt64
 	var statusDup int
+	var requestID, failedIDs string
 	if err := rows.Scan(&ts, &client, &surface, &alias, &account, &model, &status,
-		&stream, &ttft, &total, &tin, &tout, &cread, &cwrite, &reasoning, &statusDup); err != nil {
+		&stream, &ttft, &total, &tin, &tout, &cread, &cwrite, &reasoning, &statusDup,
+		&requestID, &failedIDs); err != nil {
 		return nil, err
 	}
 	return map[string]any{
@@ -81,7 +84,8 @@ func ScanExportRow(rows *sql.Rows) (map[string]any, error) {
 		"ttft_ms": nullInt(ttft), "total_ms": nullInt(total),
 		"tokens_in": nullInt(tin), "tokens_out": nullInt(tout),
 		"cached_read": nullInt(cread), "cached_write": nullInt(cwrite),
-		"reasoning": nullInt(reasoning),
+		"reasoning":           nullInt(reasoning),
+		"upstream_request_id": requestID, "failed_request_ids": failedIDs,
 	}, nil
 }
 

@@ -48,7 +48,7 @@ printf '{"type":"assistant.message","data":{"content":"bytes=%s args=%s"}}\n' "$
 	if !strings.Contains(res.Text, "bytes=614400") {
 		t.Errorf("stdin bytes wrong: %q", res.Text)
 	}
-	if !strings.Contains(res.Text, "-s --output-format=json --no-ask-user --model gpt-6.1-sol") {
+	if !strings.Contains(res.Text, "-s --output-format=json --no-ask-user --no-auto-update --model gpt-6.1-sol") {
 		t.Errorf("argv shape wrong: %q", res.Text)
 	}
 	if strings.Contains(res.Text, "--allow-tool") {

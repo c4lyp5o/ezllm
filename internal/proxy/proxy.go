@@ -320,8 +320,12 @@ type Result struct {
 	Usage         *store.Usage
 	EndpointID    string
 	UpstreamModel string
-	Err           string
-	Attempts      []Attempt
+	// UpstreamRequestID is the provider's id for the response the client got;
+	// FailedRequestIDs lists those of the responses it did not.
+	UpstreamRequestID string
+	FailedRequestIDs  string
+	Err               string
+	Attempts          []Attempt
 	// DiscardedUsage contains source-accounted attempts that did not deliver.
 	DiscardedUsage []store.Call
 	// LearnedReasoning is what an upstream refusal taught us about a model's
@@ -460,7 +464,8 @@ func (d *Dispatcher) SetDispatchDeadline(deadline time.Duration) {
 // attemptLedger is the request-wide attempt budget: one instance per
 // ForwardCandidatesDoc call, shared by every hop's retry loop.
 type attemptLedger struct {
-	limit int // <=0 unlimited
+	refs  []attemptRef // every response that carried a request id
+	limit int          // <=0 unlimited
 	used  int
 	spent []store.Call
 }
@@ -617,6 +622,8 @@ func (d *Dispatcher) attempt(ctx context.Context, r *http.Request, rt Route, bod
 		EndpointID:    resp.Header.Get("x-opencode-endpoint-id"),
 		UpstreamModel: resp.Header.Get("x-opencode-upstream-model-id"),
 		SlotWaitms:    bridgeSlotWait(upReq.URL, resp.Header),
+
+		UpstreamRequestID: upstreamRequestID(resp.Header),
 	}
 	return resp, res, start, nil
 }
@@ -973,7 +980,10 @@ func (d *Dispatcher) Forward(ctx context.Context, w http.ResponseWriter, r *http
 	policy := d.requestPolicy(ctx)
 	deadline := settings.Duration(policy.DispatchDeadline)
 	led := &attemptLedger{limit: policy.AttemptBudget}
-	defer func() { result.DiscardedUsage = led.spent }()
+	defer func() {
+		result.DiscardedUsage = led.spent
+		result.FailedRequestIDs = failedRequestIDs(led.refs, result.UpstreamRequestID)
+	}()
 	var sel time.Time
 	if deadline > 0 {
 		sel = time.Now().Add(deadline)
@@ -1018,6 +1028,12 @@ func (d *Dispatcher) retryAttempt(ctx context.Context, r *http.Request, rt Route
 		}
 		resp, result, start, err := d.attempt(ctx, r, rt, body, doc)
 		lastResp, lastResult, lastStart = resp, result, start
+		if led != nil && result.UpstreamRequestID != "" {
+			led.refs = append(led.refs, attemptRef{
+				namespace: rt.Account.Namespace, model: rt.Model,
+				id: result.UpstreamRequestID, status: result.Status,
+			})
+		}
 		// A non-retryable answer is FINAL, whatever its status — including 429,
 		// which is a failover signal rather than a worth-another-try one. Every
 		// 2xx and every non-retryable 4xx leaves through here, so the retry
@@ -1149,7 +1165,10 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 	// failover hops, and a selection deadline that governs only the choosing
 	// (never the winning attempt's stream).
 	led := &attemptLedger{limit: policy.AttemptBudget}
-	defer func() { result.DiscardedUsage = led.spent }()
+	defer func() {
+		result.DiscardedUsage = led.spent
+		result.FailedRequestIDs = failedRequestIDs(led.refs, result.UpstreamRequestID)
+	}()
 	// A parked fallback response is owned by this function until it is either
 	// committed or discarded. Every discard below clears the pointer, so this
 	// defer only ever fires on an EARLY return — the path where a later hop's

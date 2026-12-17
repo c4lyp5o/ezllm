@@ -77,6 +77,8 @@ function RowDetail({ r }: { r: FeedRow }) {
     ['time', r.ts], ['client', r.client || '–'], ['surface', r.surface || '–'],
     ['provider · combo', [r.account, r.alias].filter(Boolean).join(' · ') || '–'],
     ['caller address', r.ip || '–'],
+    ['provider request id', r.upstream_request_id || '–'],
+    ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
     ['stream', r.stream ? `yes · first token ${r.ttft_ms ?? '–'} ms` : 'no'],
     ...(r.slotWaitMs != null ? [['bridge slot wait', `${nfmt(r.slotWaitMs)} ms (part of the total)`] as [string, string]] : []),
     ['compression', r.compression ? `${r.compression}${r.applied ? ' (applied)' : ' (no change)'}` : '–'],

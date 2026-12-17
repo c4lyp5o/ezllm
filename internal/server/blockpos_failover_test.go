@@ -114,6 +114,12 @@ func TestBlockPosAndFailoverTrailInLedger(t *testing.T) {
 	if !strings.Contains(errText, "[quota_exhausted]") {
 		t.Errorf("trail missing the classified cause: %q", errText)
 	}
+	if got := rows[0]["upstream_request_id"]; got != "req-good" {
+		t.Errorf("upstream_request_id = %v, want req-good", got)
+	}
+	if got := rows[0]["failed_request_ids"]; got != "bad/gpt-6-luna 429 req-bad" {
+		t.Errorf("failed_request_ids = %v", got)
+	}
 	// The first two dispatches never touched the bad hop: no trail.
 	for _, i := range []int{1, 2} {
 		if e, _ := rows[i]["err"].(string); strings.Contains(e, "failover:") {

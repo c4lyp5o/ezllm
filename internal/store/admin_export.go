@@ -84,7 +84,7 @@ func ScanExportRow(rows *sql.Rows) (map[string]any, error) {
 		"ttft_ms": nullInt(ttft), "total_ms": nullInt(total),
 		"tokens_in": nullInt(tin), "tokens_out": nullInt(tout),
 		"cached_read": nullInt(cread), "cached_write": nullInt(cwrite),
-		"reasoning": nullInt(reasoning),
+		"reasoning":           nullInt(reasoning),
 		"upstream_request_id": requestID, "failed_request_ids": failedIDs,
 	}, nil
 }

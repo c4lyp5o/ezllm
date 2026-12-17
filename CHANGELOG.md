@@ -4,6 +4,12 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **The ledger keeps the provider's request id.** Each row records the id of the response
+  the client got, and the ids of retries and failed-over hops, so you can quote them to the
+  provider's support. The dashboard shows both in the row detail. Subscription bridges and
+  providers that send no id leave them empty. This moves the database to schema 40, so an
+  older build refuses to open it.
+
 ## v2.5.1 — Fixes from a full review
 
 - **The session cookie trusts `X-Forwarded-Proto` only from a trusted proxy.** Any client

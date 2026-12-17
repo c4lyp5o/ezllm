@@ -27,7 +27,7 @@ import (
 var schemaSQL string
 
 // schemaVersion must be bumped whenever schema.sql changes incompatibly.
-const schemaVersion = 39
+const schemaVersion = 40
 
 // Stream-outcome vocabulary (schema v34, docs/design/hop-health-design.md). Stored in
 // calls.stream_outcome; an empty value means the request was not a stream.
@@ -344,6 +344,9 @@ func (d *DB) migrate() error {
 		if err := d.alterCallsTurnID(context.Background()); err != nil {
 			return fmt.Errorf("store: migrate calls turn id: %w", err)
 		}
+		if err := d.alterCallsRequestIDs(context.Background()); err != nil {
+			return fmt.Errorf("store: migrate calls request ids: %w", err)
+		}
 		if err := d.alterClientTokenCapUSD(context.Background()); err != nil {
 			return fmt.Errorf("store: migrate client token spend cap: %w", err)
 		}
@@ -621,6 +624,28 @@ func (d *DB) alterCallsSlotWait(ctx context.Context) error {
 	}
 	_, err = d.w.ExecContext(ctx, `ALTER TABLE calls ADD COLUMN slot_wait_ms INTEGER`)
 	return err
+}
+
+// alterCallsRequestIDs adds the provider request-id columns (v40). Older rows
+// stay ”: the ids were never kept.
+func (d *DB) alterCallsRequestIDs(ctx context.Context) error {
+	exists, err := hasTable(ctx, d.w, "calls")
+	if err != nil || !exists {
+		return err
+	}
+	for _, column := range []string{"upstream_request_id", "failed_request_ids"} {
+		ok, err := hasColumn(ctx, d.w, "calls", column)
+		if err != nil {
+			return err
+		}
+		if ok {
+			continue
+		}
+		if _, err := d.w.ExecContext(ctx, "ALTER TABLE calls ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // alterCallsTurnID adds calls.turn_id (v37). Older rows stay ” (unknown).

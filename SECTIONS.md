@@ -88,7 +88,7 @@ the outcome to the ledger.
   and `commit` (write to the client).
 - **Also:** `proxy/stream.go` `streamCopyTap` (SSE copy and usage tap),
   `proxy/classify.go` (which failures move to the next hop),
-  `proxy/hop_health.go`, `proxy/body.go`, `proxy/headers.go`,
+  `proxy/hop_health.go`, `proxy/body.go`, `proxy/headers.go`, `proxy/request_id.go`,
   `proxy/reasoning.go`, `internal/server/shape.go`, `canon.go`,
   `readbody.go`, `internal/jsonbody`.
 - **Check:** `go test -short ./internal/proxy/ ./internal/jsonbody/` and

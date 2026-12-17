@@ -663,6 +663,16 @@ and never passes to the client. The dashboard tail shows a non-zero value as
 "queued" under the total; the requests explorer shows it in the row detail.
 The live SSE feed carries it as `slot_wait_ms` when set.
 
+### Request fields: provider request ids
+`upstream_request_id` — the provider's id for the response the client got, the
+one to quote to its support. It is read from `request-id`, else `x-request-id`;
+if neither is there, `cf-ray`, written as `cf-ray:<value>`.
+`failed_request_ids` — the ids of the responses that did not serve (same-hop
+retries and failed-over hops), as `namespace/model status id` joined by `; `.
+Both are `""` when the provider sent no id, for attempts that got no response,
+for subscription bridges, and for rows recorded before the fields existed. An id
+is cut at 128 bytes and the list at 1024. The live SSE feed carries both when set.
+
 ### `GET /admin/turns` → `200`
 Requests per agent-loop turn, per account and model, over `from`/`to` (RFC 3339, `[from, to)`,
 default the last 7 days, same span cap as `/admin/usage`). Admin role.

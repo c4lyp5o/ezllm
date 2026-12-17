@@ -4,11 +4,16 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.6.0 — Provider request ids
+
 - **The ledger keeps the provider's request id.** Each row records the id of the response
   the client got, and the ids of retries and failed-over hops, so you can quote them to the
-  provider's support. The dashboard shows both in the row detail. Subscription bridges and
+  provider's support. The dashboard shows both in the row detail, and the
+  ledger export includes them. Subscription bridges and
   providers that send no id leave them empty. This moves the database to schema 40, so an
   older build refuses to open it.
+- **The Copilot fallback keeps the pinned CLI.** It was started without `--no-auto-update`,
+  so it could run a newer cached release, including one the updater had blocked.
 
 ## v2.5.1 — Fixes from a full review
 

@@ -49,6 +49,12 @@ Back up first: [recovery and upgrades](recovery-runbook.md).
   before you upgrade: an older ezllm refuses to open a schema 39 database, so going back
   means starting the old version with that backup.
 
+## From before 2.6.0
+
+- **Database schema 40** adds the provider's request ids to the ledger. Back up before you
+  upgrade: an older ezllm refuses to open a schema 40 database, so going back means
+  starting the old version with that backup.
+
 ## Settings that no longer exist
 
 ezllm refuses to start while one of these is set, and names the replacement.

@@ -11,7 +11,17 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.5.1**
+**Current: v2.6.0**
+
+## v2.6.0 — 2026-12-17
+
+The ledger keeps the provider's request ids. Schema v40: an older build refuses to open an
+upgraded database, so back it up first. No config changes.
+
+- **Request ids:** each call records the id of the response the client got, and those of
+  retries and failed-over hops. They show in the dashboard row detail, the API, the live
+  feed and the ledger export.
+- **Copilot:** the fallback launch no longer switches to a newer cached CLI.
 
 ## v2.5.1 — 2026-12-12
 

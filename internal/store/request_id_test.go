@@ -60,6 +60,21 @@ func TestRequestIDMigrationAndRoundTrip(t *testing.T) {
 			t.Errorf("%s: ids %q / %q", r.Client, r.UpstreamRequestID, r.FailedRequestIDs)
 		}
 	}
+	cursor, err := migrated.ExportLedgerRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cursor.Close()
+	if !cursor.Next() { // newest first: the row with ids
+		t.Fatal("export returned no rows")
+	}
+	exported, err := ScanExportRow(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exported["upstream_request_id"] != "req-1" || exported["failed_request_ids"] != call.FailedRequestIDs {
+		t.Errorf("export ids = %v / %v", exported["upstream_request_id"], exported["failed_request_ids"])
+	}
 	if e := EventFromCall(call); e.UpstreamRequestID != "req-1" || e.FailedRequestIDs != call.FailedRequestIDs {
 		t.Errorf("feed event ids = %q / %q", e.UpstreamRequestID, e.FailedRequestIDs)
 	}

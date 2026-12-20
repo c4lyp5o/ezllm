@@ -98,6 +98,10 @@ jobs:
           node tests/logic.test.mjs
           node scripts/check-dist.mjs dist "$RUNNER_TEMP/ezllm-web-dist"
 
+      - name: 🧹 Web lint (Biome)
+        working-directory: web
+        run: npm run lint
+
       - name: Dashboard browser regressions
         working-directory: web
         timeout-minutes: 10

@@ -222,8 +222,7 @@ export async function postKeyTestStream<T>(
     const { done, value } = await reader.read();
     if (done) break;
     buf += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
+    for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
       const raw = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
       if (!raw) continue;
@@ -1014,8 +1013,7 @@ export async function chatStream(
       if (done) break;
       // Normalize after appending: CR and LF may arrive in different chunks.
       buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
-      let sep: number;
-      while ((sep = buf.indexOf('\n\n')) !== -1) {
+      for (let sep = buf.indexOf('\n\n'); sep !== -1; sep = buf.indexOf('\n\n')) {
         emit(buf.slice(0, sep));
         buf = buf.slice(sep + 2);
       }

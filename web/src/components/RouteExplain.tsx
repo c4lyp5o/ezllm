@@ -61,7 +61,8 @@ export function RouteExplainModal({ model, onClose }: { model: string; onClose: 
     } catch (e) { setErr(e instanceof Error ? e.message : 'could not explain the route'); }
     finally { setBusy(false); }
   };
-  useEffect(() => { void run(); }, [surface]); // eslint-disable-line react-hooks/exhaustive-deps
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run only when the surface changes
+  useEffect(() => { void run(); }, [surface]);
 
   const blocked = res?.key ? keyVerdict(res.key) : null;
   return (
@@ -105,6 +106,7 @@ export function RouteExplainModal({ model, onClose }: { model: string; onClose: 
             </p>
             <ol className="divide-y divide-line rounded-lg border border-line">
               {res.hops.map((h, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the hop list is one probe result, rendered whole and never reordered
                 <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[13px]">
                   <span className="w-5 text-right font-mono text-mute">{i + 1}</span>
                   <span className="font-mono">{h.namespace}<span className="text-mute">/</span>{h.model}</span>

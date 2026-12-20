@@ -156,6 +156,7 @@ export function BarList({
       {display.map((r, i) => {
         const share = pct(r.value, sum);
         return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: keys can repeat across rows; the list is rebuilt whole from each reading
           <li key={`${r.key}-${i}`} className="group">
             <div className="flex items-baseline gap-3">
               {r.to ? (

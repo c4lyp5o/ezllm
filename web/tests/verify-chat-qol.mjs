@@ -43,7 +43,8 @@ const colText = (n) => page.getByRole('log', { name: `Conversation ${n}` }).inne
 // height, client height) and every input event, printed when a follow check
 // fails so a CI-only failure can be read from the log.
 await page.addInitScript(() => {
-  const trace = (window.__followTrace = []);
+  const trace = [];
+  window.__followTrace = trace;
   const t0 = performance.now();
   const at = () => Math.round(performance.now() - t0);
   document.addEventListener('scroll', (e) => {

@@ -352,6 +352,7 @@ export default function Requests() {
                 const id = rowId(r);
                 const isOpen = open === id;
                 return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each page; the index separates repeated ids
                 <Fragment key={`${id}#${i}`}>
                 <tr tabIndex={0} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : id)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(isOpen ? null : id); } }}

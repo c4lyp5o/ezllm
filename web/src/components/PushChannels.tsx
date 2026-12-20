@@ -221,6 +221,7 @@ export default function PushChannels() {
     if (!v || !Array.isArray(v.channels) || !v.kinds) throw new Error('Push channels didn\'t load because the server sent back something unexpected.');
     setView(v); setError('');
   }).catch((e) => setError(e instanceof Error ? e.message : 'Push channels could not be loaded.'));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load once on mount
   useEffect(() => { void load(); }, []);
 
   const failing = useMemo(() => view?.channels.filter((c) => c.enabled && c.last_status === 'failed').length ?? 0, [view]);

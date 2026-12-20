@@ -1,4 +1,9 @@
 @import "tailwindcss";
+/* Public Sans, bundled into dist/ (and so into the binary): the dashboard is
+   self-hosted and must render the same offline, with no third-party font
+   request leaving the operator's browser. */
+@import "@fontsource-variable/public-sans";
+
 /* Keep Tailwind's content scan OFF web/dist/. dist/ is a TRACKED build
    output (cmd/ezllm embeds it via go:embed), and Tailwind v4 scans every
    non-gitignored file for class names — so without this line each build
@@ -12,10 +17,6 @@
    Path is relative to THIS file (web/src/) → web/dist. */
 @source not "../dist";
 
-/* Public Sans, bundled into dist/ (and so into the binary): the dashboard is
-   self-hosted and must render the same offline, with no third-party font
-   request leaving the operator's browser. */
-@import "@fontsource-variable/public-sans";
 
 /* Class-based dark mode. The bare `dark:` variant from Tailwind v4 is
    media-query only; `@custom-variant` re-points it at the class so the toggle

@@ -145,9 +145,11 @@ function SettingsGroup({ tab, view, updated, onDirty }: { tab: Tab; view: Settin
   const [saved, setSaved] = useState(false);
   const [acknowledged, acknowledge] = useState(false);
   const [keyRisk, acceptKeyRisk] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the draft when the saved view or the tab changes
   useEffect(() => { setDraft({}); acknowledge(false); acceptKeyRisk(false); }, [view.revision, tab]);
   const dirty = Object.keys(draft).length > 0;
-  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  // biome-ignore lint/correctness/useExhaustiveDependencies: report dirtiness changes only; onDirty is the parent's callback
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty]);
   if (!keys.length) return null;
   const timezoneChanged = 'usage_timezone' in draft;
   const queryKeyOn = draft.gemini_query_key === true;
@@ -192,7 +194,7 @@ function SettingsGroup({ tab, view, updated, onDirty }: { tab: Tab; view: Settin
       {error && <p role="alert" className="text-sm text-bad">{error} Reload Settings if another operator changed it.</p>}
       {saved && <p role="status" className="text-sm text-ok">Settings saved.</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <button className={cx(btn.base, btn.primary)} disabled={busy || !dirty || (timezoneChanged && !acknowledged) || (queryKeyOn && !keyRisk) || Object.keys(problems).length > 0}>{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="submit" className={cx(btn.base, btn.primary)} disabled={busy || !dirty || (timezoneChanged && !acknowledged) || (queryKeyOn && !keyRisk) || Object.keys(problems).length > 0}>{busy ? 'Saving…' : 'Save changes'}</button>
         {dirty && <button type="button" className={cx(btn.base, btn.ghost)} onClick={() => { setDraft({}); acknowledge(false); setError(''); }}>Discard changes</button>}
         {dirty && <span className="text-xs text-warn">Unsaved changes</span>}
       </div>
@@ -207,6 +209,7 @@ function Sessions() {
   // null = nothing pending; {} = sign out everything; {session} = that one.
   const [pending, setPending] = useState<{ session?: DashboardSession } | null>(null);
   const load = () => getDashboardSessions().then(setRows).catch(e => setError(errorMessage(e)));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load once on mount
   useEffect(() => { void load(); }, []);
   const revoke = async (session?: DashboardSession) => {
     setBusy(true); setError('');
@@ -216,8 +219,8 @@ function Sessions() {
   };
   const what = pending?.session ? (pending.session.current ? 'this browser' : 'this session') : 'every dashboard session, including this browser';
   return <section className={panel}><SectionLabel>Active sessions</SectionLabel><p className="mt-2 text-sm text-mute">These descriptions come from your browser. Older sessions might not have one.</p>
-    <ul className="mt-4 space-y-3">{rows.map(s => <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3"><div className="min-w-0"><p className="break-words text-sm">{s.current && <Chip tone="accent" className="mr-2">This browser</Chip>}{s.browser || 'Browser description unavailable'}</p><p className="mt-1 text-xs text-mute" title={`Created ${new Date(s.created_at).toLocaleString()}`}>Created {relTime(s.created_at)} · expires {new Date(s.expires_at).toLocaleString()}</p></div><button className={cx(btn.base, btn.ghost)} disabled={busy} onClick={() => setPending({ session: s })}>Sign out</button></li>)}</ul>
-    {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}<button className={cx(btn.base, btn.ghost, 'mt-4')} disabled={busy || !rows.length} onClick={() => setPending({})}>Sign out all devices</button>
+    <ul className="mt-4 space-y-3">{rows.map(s => <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3"><div className="min-w-0"><p className="break-words text-sm">{s.current && <Chip tone="accent" className="mr-2">This browser</Chip>}{s.browser || 'Browser description unavailable'}</p><p className="mt-1 text-xs text-mute" title={`Created ${new Date(s.created_at).toLocaleString()}`}>Created {relTime(s.created_at)} · expires {new Date(s.expires_at).toLocaleString()}</p></div><button type="button" className={cx(btn.base, btn.ghost)} disabled={busy} onClick={() => setPending({ session: s })}>Sign out</button></li>)}</ul>
+    {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}<button type="button" className={cx(btn.base, btn.ghost, 'mt-4')} disabled={busy || !rows.length} onClick={() => setPending({})}>Sign out all devices</button>
     <ConfirmModal open={pending != null} title={`Sign out ${what}?`} confirmLabel="Sign out" busy={busy}
       body={pending?.session && !pending.session.current ? 'That session is signed out right away. You stay signed in here.' : 'You\'ll go back to the sign-in page and need your password to get in again.'}
       onClose={() => setPending(null)} onConfirm={() => void revoke(pending?.session)} />
@@ -235,6 +238,7 @@ function Backups() {
     catch (e) { setError(errorMessage(e)); }
     finally { loading.current = false; }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: poll from mount; load reads current state
   useEffect(() => {
     const refresh = () => { if (!document.hidden) void load(); };
     refresh();
@@ -249,7 +253,7 @@ function Backups() {
       <p className="mt-4 text-sm">{status?.running ? 'Backup running…' : status?.ready ? 'Backup storage configured' : 'Backup storage is not configured'}</p>
       {status?.error && <p role="alert" className="mt-2 text-sm text-bad">{status.error}</p>}
       {status?.last_outcome && <p className="mt-1 text-xs text-mute">Last job: {status.last_outcome} {status.last_finished && new Date(status.last_finished).toLocaleString()}</p>}
-      <button className={cx(btn.base, btn.primary, 'mt-4')} disabled={!status?.ready || status.running || busy} onClick={() => void run()}>{busy || status?.running ? 'Backing up…' : 'Back up now'}</button>
+      <button type="button" className={cx(btn.base, btn.primary, 'mt-4')} disabled={!status?.ready || status.running || busy} onClick={() => void run()}>{busy || status?.running ? 'Backing up…' : 'Back up now'}</button>
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <ul className="mt-4 space-y-2">{status?.backups.map(b => <li key={b.id} className="flex flex-wrap justify-between gap-2 text-xs"><span>{new Date(b.created_at).toLocaleString()} · {(b.bytes / 1048576).toFixed(2)} MiB</span><Chip tone="ok">Verified</Chip></li>)}</ul>
       <p className="mt-5 text-xs text-mute">To restore, stop ezllm and restore into a new folder. Check the backup with <code>ezllm backup-verify --archive BACKUP --secret-file SECRET</code>, then restore with <code>ezllm backup-restore --archive BACKUP --secret-file SECRET --output NEW_DIRECTORY</code>. Restored dashboard sessions are revoked.</p>
@@ -309,8 +313,8 @@ export default function Settings() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
   return <div className="max-w-4xl space-y-5">
-    <nav aria-label="Settings sections" className="flex flex-wrap gap-2">{TABS.map(t => <button key={t} aria-current={tab === t ? 'page' : undefined} className={cx(btn.base, tab === t ? btn.primary : btn.ghost)} onClick={() => requestTab(t)}>{t}</button>)}</nav>
-    {error && <div role="alert" className="text-sm text-bad">{error} <button className="underline" onClick={load}>Reload Settings</button></div>}
+    <nav aria-label="Settings sections" className="flex flex-wrap gap-2">{TABS.map(t => <button type="button" key={t} aria-current={tab === t ? 'page' : undefined} className={cx(btn.base, tab === t ? btn.primary : btn.ghost)} onClick={() => requestTab(t)}>{t}</button>)}</nav>
+    {error && <div role="alert" className="text-sm text-bad">{error} <button type="button" className="underline" onClick={load}>Reload Settings</button></div>}
     {tab === 'General' && <BrowserPreferences />}
     {view && <SettingsGroup key={tab} tab={tab} view={view} updated={setView} onDirty={setDirty} />}
     {tab === 'Security' && <><PasswordSettings /><Sessions /></>}

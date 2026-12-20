@@ -390,13 +390,13 @@ function ComboModal({ target, accounts, profiles, combos, catalogs, ensure, onCl
 
   // Load the draft before the first paint: with a plain effect the dialog
   // showed one frame of an empty draft (a copy with no name, Save enabled).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the draft only when the dialog opens or its subject changes
   useLayoutEffect(() => {
     if (!open) return;
     setErr(null); setBusy(false); setShowAll(false); setPreset(null);
     const next = editing ? draftFrom(editing) : template ? draftFrom(template, copyName(template.name, combos.map((c) => c.name))) : newDraft();
     setD(next);
     initial.current = snapshot(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, template]);
 
   const setHops = (hops: HopRow[]) => setD((p) => ({ ...p, hops }));
@@ -620,11 +620,11 @@ function TestComboModal({ target, onClose, onResult }: {
   }, [onResult]);
 
   // Run on open; the surface selector + Run again re-run explicitly.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: surface is not a dependency: changing it must not fire a paid probe behind the operator's hand
   useEffect(() => {
     if (target) { setRows({}); void run(target.combo, surface, target.hop); }
     // `surface` deliberately not a dep: changing it must not fire a paid
     // probe behind the operator's hand.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
   const shown = Object.values(rows).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
@@ -842,6 +842,7 @@ function ComboCard({ c, accounts, health, stat, statsReady, range, cursor, test,
             const t = test?.hops[i];
             const here = cursorHop(i);
             return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: hops are positional: the order is the route
               <span key={i} className="flex items-center gap-2">
                 {i > 0 && <HopArrow />}
                 <button type="button" onClick={() => onTest(i)}

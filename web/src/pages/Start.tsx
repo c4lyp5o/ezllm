@@ -79,6 +79,7 @@ function AddKeyProvider({ taken, onDone }: { taken: string[]; onDone: (a: Accoun
     <div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Provider">
         {START_PRESETS.map((id) => (
+          // biome-ignore lint/a11y/useSemanticElements: card buttons with role="radio" and aria-checked; a native radio would need a rebuild
           <button key={id} type="button" role="radio" aria-checked={preset === id} disabled={busy}
             onClick={() => { setPreset(id); setErr(''); setSteps([]); }}
             className={cx('rounded-lg border px-3 py-3 text-left transition-colors',
@@ -183,6 +184,7 @@ function AddSubscription({ taken, onDone }: { taken: string[]; onDone: (a: Accou
         {SUB_PRESETS.map((id) => {
           const st = bridges ? bridgeState(bridges.find((b) => b.id === id)) : null;
           return (
+            // biome-ignore lint/a11y/useSemanticElements: card buttons with role="radio" and aria-checked; a native radio would need a rebuild
             <button key={id} type="button" role="radio" aria-checked={plan === id} disabled={busy}
               onClick={() => { setPlan(id); setErr(''); setSteps([]); }}
               className={cx('rounded-lg border px-3 py-3 text-left transition-colors',

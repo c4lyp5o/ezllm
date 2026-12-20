@@ -61,27 +61,26 @@ function ServiceIcon({ surface }: { surface: ServiceSurface }) {
   const common = {
     viewBox: '0 0 24 24', className: 'h-4 w-4', fill: 'none', stroke: 'currentColor',
     strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
   };
   switch (surface) {
     case 'embeddings':
-      return <svg {...common}><circle cx="6" cy="6" r="2" /><circle cx="18" cy="6" r="2" /><circle cx="6" cy="18" r="2" /><circle cx="18" cy="18" r="2" /><path d="M8 6h8M6 8v8M18 8v8M8 18h8" /></svg>;
+      return <svg {...common} aria-hidden="true"><circle cx="6" cy="6" r="2" /><circle cx="18" cy="6" r="2" /><circle cx="6" cy="18" r="2" /><circle cx="18" cy="18" r="2" /><path d="M8 6h8M6 8v8M18 8v8M8 18h8" /></svg>;
     case 'images_gen':
-      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="m21 15-4-4-5 5-4-4-5 5" /></svg>;
+      return <svg {...common} aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="m21 15-4-4-5 5-4-4-5 5" /></svg>;
     case 'audio_tts':
-      return <svg {...common}><path d="M4 9v6M8 6v12M12 4v16M16 7v10M20 10v4" /></svg>;
+      return <svg {...common} aria-hidden="true"><path d="M4 9v6M8 6v12M12 4v16M16 7v10M20 10v4" /></svg>;
     case 'images_edit':
-      return <svg {...common}><rect x="3" y="4" width="14" height="14" rx="2" /><path d="m14 20 6-6-2-2-6 6v2z" /></svg>;
+      return <svg {...common} aria-hidden="true"><rect x="3" y="4" width="14" height="14" rx="2" /><path d="m14 20 6-6-2-2-6 6v2z" /></svg>;
     case 'moderations':
-      return <svg {...common}><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z" /><path d="m9 12 2 2 4-4" /></svg>;
+      return <svg {...common} aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z" /><path d="m9 12 2 2 4-4" /></svg>;
     case 'rerank':
-      return <svg {...common}><path d="M4 6h10M4 12h7M4 18h4M17 4v16M14 17l3 3 3-3" /></svg>;
+      return <svg {...common} aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h4M17 4v16M14 17l3 3 3-3" /></svg>;
     case 'videos_gen':
-      return <svg {...common}><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3z" /></svg>;
+      return <svg {...common} aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="m16 10 5-3v10l-5-3z" /></svg>;
     case 'music_gen':
-      return <svg {...common}><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>;
+      return <svg {...common} aria-hidden="true"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>;
     default:
-      return <svg {...common}><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" /></svg>;
+      return <svg {...common} aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" /></svg>;
   }
 }
 
@@ -455,6 +454,7 @@ export default function Services() {
   // server verdict and the real Auto target — no guessed local success state.
   const record = (surface: ServiceSurface, model: string, r: { ok: boolean; dispatched: boolean; detail: string; status: number; ms: number }) =>
     setOutcomes((prev) => ({ ...prev, [surface]: { ...r, model, at: Date.now() } }));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: record only calls a state setter
   const testOne = useCallback(async (surface: ServiceSurface, model: string, prompt: string) => {
     const r = await testService(surface, model, prompt);
     record(surface, model, r);

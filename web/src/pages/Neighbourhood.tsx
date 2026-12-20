@@ -38,6 +38,7 @@ function useNeighbourhood(win: number) {
   const [loading, setLoading] = useState(true);
   const [at, setAt] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the retry trigger
   useEffect(() => {
     let alive = true, inFlight = false;
     const controller = new AbortController();
@@ -126,7 +127,7 @@ export default function Neighbourhood() {
   const [filter, setFilter] = useState<StateFilter>('all');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'tpm', dir: -1 });
   const stage = useRef<HTMLDivElement | null>(null);
-  const details = useRef<HTMLDivElement | null>(null);
+  const details = useRef<HTMLElement | null>(null);
   const [full, setFull] = useState(false);
 
   useEffect(() => {
@@ -150,7 +151,8 @@ export default function Neighbourhood() {
       return n;
     }, { replace: true });
   };
-  useEffect(() => { if (selected && buildings && !buildings.some((b) => b.id === selected)) setSelected(null); }, [buildings, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setSelected is rebuilt each render and the effect only clears a selection that disappeared
+  useEffect(() => { if (selected && buildings && !buildings.some((b) => b.id === selected)) setSelected(null); }, [buildings, selected]);
 
   const wordsOf = WINDOWS.find((w) => w.min === usageWin)?.words ?? 'five minutes';
   const detail = buildings?.find((b) => b.id === selected);
@@ -168,6 +170,7 @@ export default function Neighbourhood() {
   // What moved since the previous update. A provider seen for the first time has
   // no trend, and a change of window starts the comparison over.
   const before = useRef<Map<string, number>>(new Map());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the trend compares readings only when the buildings change
   const trends = useMemo(() => {
     const map = new Map<string, number>();
     for (const b of buildings ?? []) {
@@ -175,7 +178,7 @@ export default function Neighbourhood() {
       map.set(b.id, was === undefined ? 0 : b.tpm - was);
     }
     return map;
-  }, [buildings]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [buildings]);
   useEffect(() => {
     if (!buildings) return;
     const next = new Map<string, number>();
@@ -185,7 +188,7 @@ export default function Neighbourhood() {
 
   const changeWindow = (min: number) => { setWin(min); writePref(PREF.window, String(min)); };
   const changeMode = (m: CityMode) => { setMode(m); writePref(PREF.mode, m); };
-  const useBusiest = () => { setFixed(null); writePref(PREF.scale, ''); };
+  const showBusiest = () => { setFixed(null); writePref(PREF.scale, ''); };
   const applyFixed = () => {
     const n = Math.round(Number(fixedDraft));
     if (!Number.isFinite(n) || n < 1) { setFixedDraft(String(fixed ?? FIXED_DEFAULT)); return; }
@@ -222,7 +225,7 @@ export default function Neighbourhood() {
   }, [buildings, sort, q, filter]);
 
   if (buildings === null) return <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 rounded-2xl border border-line bg-surface px-6 text-center">
-    {loading ? <CityLoading label="Laying out the streets…" /> : <><p role="alert" className="text-sm text-dim">Could not load the neighbourhood.</p><button className={cx(btn.base, btn.ghost, 'min-h-10')} onClick={retry}>Try again</button></>}
+    {loading ? <CityLoading label="Laying out the streets…" /> : <><p role="alert" className="text-sm text-dim">Could not load the neighbourhood.</p><button type="button" className={cx(btn.base, btn.ghost, 'min-h-10')} onClick={retry}>Try again</button></>}
   </div>;
   if (!buildings.length) return <div className="space-y-4"><EmptyState title="No providers yet." hint="Add a provider to see its building here." /><Link className={cx(btn.base, btn.primary, 'min-h-10')} to="/providers">Add a provider</Link></div>;
 
@@ -238,7 +241,7 @@ export default function Neighbourhood() {
       </ExtraIntro>
     )}
 
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]" aria-label="Neighbourhood summary">
+    <section className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]" aria-label="Neighbourhood summary">
       <span className="flex items-center gap-2 font-semibold text-ink" data-verdict={failing.length ? 'failing' : unknown ? 'unknown' : 'ok'}>
         <span className="nbhd-verdict-dot" data-bad={failing.length > 0 || unknown ? 'true' : 'false'} aria-hidden />{verdict}
       </span>
@@ -250,16 +253,17 @@ export default function Neighbourhood() {
         {connected ? <><strong className="tnum font-semibold text-ink">{formatTokens(perMinute)}</strong> requests / min live</> : 'live cars off'}
       </span>
       <span className="text-mute"><Ago at={at} /> · last {wordsOf}</span>
-    </div>
+    </section>
 
     <div className="flex flex-wrap items-center gap-2">
       <Segmented<CityMode> size="sm" label="City mode" value={mode} onChange={changeMode}
         options={[{ key: 'status', label: 'Status', title: 'Plain and readable, for a screen left open' }, { key: 'show', label: 'Show', title: 'Night sky, lamps and more traffic, over the same numbers' }]} />
       <Segmented<string> size="sm" label="Usage window" value={String(win)} onChange={(v) => changeWindow(Number(v))}
         options={WINDOWS.map((w) => ({ key: String(w.min), label: w.label, title: `Average the last ${w.words} of usage` }))} />
+      {/* biome-ignore lint/a11y/useSemanticElements: role="group" labels a set of controls; a fieldset brings its own box model */}
       <div className="flex items-center gap-2 rounded-lg border border-line px-2 py-1 text-xs text-dim" role="group" aria-label="Height scale">
         <span>Full height</span>
-        <button type="button" aria-pressed={fixed === null} onClick={useBusiest}
+        <button type="button" aria-pressed={fixed === null} onClick={showBusiest}
           className="min-h-8 rounded-md px-2 aria-pressed:bg-hover aria-pressed:text-ink" title="The busiest provider sets full height, rounded up">busiest</button>
         <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); applyFixed(); }}>
           <input aria-label="Fixed full height, tokens per minute" inputMode="numeric" value={fixedDraft} onChange={(e) => setFixedDraft(e.target.value.replace(/[^0-9]/g, ''))}
@@ -281,7 +285,7 @@ export default function Neighbourhood() {
 
     {stale && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/30 bg-warn-dim px-4 py-3 text-xs text-warn">
       <span>{unknown ? 'Usage didn\'t load, so the buildings have no activity numbers.' : 'The last update failed. This is the most recent city.'}</span>
-      <button className="min-h-10 px-2 font-medium underline underline-offset-4" onClick={retry}>Try again</button>
+      <button type="button" className="min-h-10 px-2 font-medium underline underline-offset-4" onClick={retry}>Try again</button>
     </div>}
 
     <div className="nbhd-stage" ref={stage}>
@@ -290,7 +294,7 @@ export default function Neighbourhood() {
       {full && <button type="button" className="nbhd-exit-full" onClick={toggleFull}>Exit full screen</button>}
     </div>
 
-    {detail && <div ref={details} className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-3" aria-label="Selected building" aria-live="polite">
+    {detail && <section ref={details} className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-3" aria-label="Selected building" aria-live="polite">
       <div className="min-w-0 space-y-1">
         <p className="flex flex-wrap items-center gap-2 break-words text-sm font-semibold text-ink"><span>{detail.name}</span><Chip tone={HEALTH_TONE[detail.health]}>{HEALTH_WORDS[detail.health]}</Chip></p>
         <p className="text-xs text-mute">{detail.namespace} · {detail.keys.length} {detail.keys.length === 1 ? 'key' : 'keys'}</p>
@@ -314,7 +318,7 @@ export default function Neighbourhood() {
         <dt className="text-mute">Since last update</dt><dd className="tnum text-right text-dim">{(() => { const d = trends.get(detail.id) ?? 0; return Math.abs(d) < 0.5 ? 'steady' : `${d > 0 ? '+' : '−'}${formatTokens(Math.abs(Math.round(d)))}`; })()}</dd>
       </dl>
       <button type="button" className="text-xs text-mute underline underline-offset-4 hover:text-ink" onClick={() => setSelected(null)}>Close</button>
-    </div>}
+    </section>}
 
     <div className="rounded-xl border border-line bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-3">
@@ -341,7 +345,7 @@ export default function Neighbourhood() {
           </tr></thead>
           <tbody>{ranked.map((b) => <tr key={b.id} data-row={b.id} className={cx('border-t border-line transition-colors', (hot === b.id || selected === b.id) && 'bg-hover')}
             onMouseEnter={() => setHotRow(b.id)} onMouseLeave={() => setHotRow(null)}>
-            <td className="px-4 py-2"><button className="min-h-10 text-left underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => selectFromList(b.id)} aria-pressed={selected === b.id} onFocus={() => setHotRow(b.id)} onBlur={() => setHotRow(null)}>{b.name}</button></td>
+            <td className="px-4 py-2"><button type="button" className="min-h-10 text-left underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" onClick={() => selectFromList(b.id)} aria-pressed={selected === b.id} onFocus={() => setHotRow(b.id)} onBlur={() => setHotRow(null)}>{b.name}</button></td>
             <td className="tnum px-3 py-2 text-dim">{b.keys.length}</td>
             <td className="px-3 py-2"><div className="h-1.5 w-20 overflow-hidden rounded-full bg-line" title={b.health === 'unknown' ? 'Usage unavailable' : `${Math.round(share(b.tpm, ceiling) * 100)}% of full height (${formatTokens(ceiling)} tokens / min)`}><div className="h-full rounded-full bg-accent" style={{ width: `${Math.round(share(b.tpm, ceiling) * 100)}%` }} /></div></td>
             <td className="tnum px-3 py-2 text-right">{shown(b, '')}{b.health !== 'unknown' && <><Trend d={trends.get(b.id) ?? 0} />{' '}{formatTokens(Math.round(b.tpm))}</>}</td>
@@ -362,7 +366,7 @@ export default function Neighbourhood() {
       <ul className="divide-y divide-line md:hidden">
         {ranked.map((b) => <li key={b.id} data-card={b.id} className={cx('px-4 py-3', selected === b.id && 'bg-hover')}>
           <div className="flex items-center justify-between gap-3">
-            <button className="min-h-10 text-left text-sm font-medium text-ink" onClick={() => selectFromList(b.id)} aria-pressed={selected === b.id}>{b.name}</button>
+            <button type="button" className="min-h-10 text-left text-sm font-medium text-ink" onClick={() => selectFromList(b.id)} aria-pressed={selected === b.id}>{b.name}</button>
             <Chip tone={HEALTH_TONE[b.health]}>{HEALTH_WORDS[b.health]}</Chip>
           </div>
           <p className="tnum text-xs text-dim">{shown(b, `${formatTokens(Math.round(b.tpm))} tokens / min · ${formatTokens(b.calls)} calls · ${formatTokens(b.errors)} failed${b.calls ? ` (${pct(b.errors, b.calls)})` : ''}`)}</p>

@@ -77,6 +77,7 @@ export function CommandPalette() {
   };
   if (!open) return null;
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the backdrop closes on an outside press; Escape is the keyboard path
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-[12vh]" onMouseDown={() => setOpen(false)}>
       <div role="dialog" aria-modal="true" aria-label="Jump to"
         className="w-full max-w-lg overflow-hidden rounded-xl border border-line bg-surface shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
@@ -92,8 +93,12 @@ export function CommandPalette() {
             else if (e.key === 'Enter') { e.preventDefault(); go(shown[active]); }
             else if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
           }} />
+        {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox with aria-activedescendant: the input keeps focus and drives the keys */}
         <ul id="palette-list" role="listbox" className="max-h-80 overflow-y-auto py-1">
           {shown.map((it, i) => (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: a listbox with aria-activedescendant: the input keeps focus and drives the keys
+            // biome-ignore lint/a11y/useFocusableInteractive: a listbox with aria-activedescendant: the input keeps focus and drives the keys
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox with aria-activedescendant: the input keeps focus and drives the keys
             <li key={it.to} id={`palette-${i}`} role="option" aria-selected={i === active}
               onMouseEnter={() => setActive(i)} onClick={() => go(it)}
               className={cx('flex cursor-pointer items-baseline gap-3 px-4 py-2 text-[13px]', i === active ? 'bg-hover text-ink' : 'text-dim')}>

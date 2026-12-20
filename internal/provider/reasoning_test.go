@@ -10,6 +10,8 @@ const (
 	bodyOpenCodeGoSpark = `{"model":"muse-spark-1.3-contributor","error":{"code":null,"message":"reasoning_effort 'none' is not supported for model 'muse-spark-1.3-contributor'. Supported values: [minimal, low, medium, high, xhigh, max]","param":"reasoning.effort","type":"invalid_request_error"}}`
 	bodyCommandCode     = `{"error":{"message":"Invalid option: expected one of \"off\"|\"low\"|\"medium\"|\"high\"|\"xhigh\"|\"max\"","type":"invalid_request_error","param":"reasoning_effort"}}`
 	bodyMiniMaxRequired = `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled.","code":400,"metadata":{"provider_name":null}}}`
+	// TokenRouter, ledger 2026-12-18: a bare comma list, no quotes or brackets.
+	bodyTokenRouter     = `{"error":{"message":"reasoning_effort must be one of: none, low, high, max (request id: 20261218160500965302240TbzmQ1Ox)","type":"invalid_request_error","param":"reasoning_effort","code":"invalid_parameter"},"id":111917,"org_id":"","role":1}`
 	bodyMiniMaxAdaptive = `{"error":{"type":"server_error","message":"Upstream request failed: [bad_request_error] invalid params, model \"MiniMax-M3.1-Flash\" requires adaptive thinking; reasoning effort none is not allowed (2013)"}}`
 )
 
@@ -137,5 +139,30 @@ func TestClampIsInertWithoutARule(t *testing.T) {
 		if got != "none" || drop || changed {
 			t.Fatalf("unknown rule rewrote the request: (%q, drop=%t, changed=%t)", got, drop, changed)
 		}
+	}
+}
+
+func TestParseReasoningRuleBareCommaList(t *testing.T) {
+	r := ParseReasoningRule(400, []byte(bodyTokenRouter))
+	want := []string{"none", "low", "high", "max"}
+	if !r.Known || len(r.Allowed) != len(want) {
+		t.Fatalf("rule = %+v, want %v", r, want)
+	}
+	for i, w := range want {
+		if r.Allowed[i] != w {
+			t.Fatalf("allowed[%d] = %q, want %q", i, r.Allowed[i], w)
+		}
+	}
+	if v, drop, changed := r.Clamp("medium"); !changed || drop || v == "medium" {
+		t.Fatalf("Clamp(medium) = %q drop=%v changed=%v, want a value the model accepts", v, drop, changed)
+	}
+}
+
+// Another field's enumeration is not the effort vocabulary, even when the body
+// mentions reasoning elsewhere.
+func TestParseReasoningRuleIgnoresOtherFieldsList(t *testing.T) {
+	body := `{"error":{"message":"role must be one of: system, user, assistant","param":"messages.0.role"},"reasoning":"x"}`
+	if r := ParseReasoningRule(400, []byte(body)); len(r.Allowed) != 0 {
+		t.Fatalf("rule = %+v, want no vocabulary from another field", r)
 	}
 }

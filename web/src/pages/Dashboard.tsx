@@ -42,6 +42,7 @@ import {
   Chip, CauseChip, EmptyState, HeaderAside, SectionLabel, Segmented, Skeleton, SkeletonRows, Spinner,
   CopyButton, btn, clockTime, cx, inputCls, relTime, fmtDuration, fmtMs, fmtUptime, formatTokens, nfmt, pct,
 } from '../components/ui';
+import { requestIdText } from '../utils/words';
 
 // The trend keeps its own 7-day window whatever range the totals show. The
 // ledger cannot sub-divide a day, so the trend is only honest across several.
@@ -332,7 +333,7 @@ function CallDetail({ r }: { r: RecentCall }) {
     ['time', r.ts], ['client', r.client || '–'], ['surface', r.surface],
     ['provider · combo', [r.account, r.alias].filter(Boolean).join(' · ') || '–'],
     ['caller address', r.ip || '–'],
-    ['provider request id', r.upstream_request_id || '–'],
+    ['provider request id', requestIdText(r)],
     ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
   ];
   const link = `/requests?${new URLSearchParams({ account: r.account, model: r.model, range: '24h' })}`;
@@ -353,11 +354,13 @@ function CallDetail({ r }: { r: RecentCall }) {
         <div className="mt-3">
           <div className="text-[12px] text-mute">failover trail, in order</div>
           <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[12px] text-warn">
+            {/* biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each poll; the index separates repeated ids */}
             {trail.map((t, i) => <li key={i} className="break-words">{t}</li>)}
           </ol>
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        {r.upstream_request_id && <CopyButton text={r.upstream_request_id} label="Copy request id" />}
         {r.err && <CopyButton text={r.err} label="Copy error" />}
         <CopyButton text={JSON.stringify(r, null, 2)} label="Copy row as JSON" />
         <Link to={link} className={cx(btn.base, btn.ghost, '!h-7 !px-3 !text-[12px]')}>Same model in Requests</Link>
@@ -439,6 +442,7 @@ function RescuedCalls({ o }: { o: Overview }) {
       aside={<span className="text-[12px] text-mute">{rescued.length} rescued</span>}>
       <ul className="space-y-1.5">
         {rescued.slice(0, 8).map((r, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each poll; the index separates repeated ids
           <li key={i} className="flex items-center gap-2 text-[13px]">
             <Chip tone="warn">failover</Chip>
             <span className="truncate text-dim">{r.model}</span>
@@ -526,6 +530,7 @@ function RecentCalls({ o }: { o: Overview }) {
             <EmptyState title="No recent call matches."
               hint="Search and filters only cover the rows shown here. Use Requests to search everything." />
           ) : (
+        // biome-ignore lint/a11y/noStaticElementInteractions: hover only pauses the live feed; there is nothing to activate
         <div className="overflow-x-auto" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
           <table className="w-full min-w-[860px] text-[13px]">
             <thead>
@@ -545,6 +550,7 @@ function RecentCalls({ o }: { o: Overview }) {
                 const id = rowId(r);
                 const isOpen = open === id;
                 return (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each poll; the index separates repeated ids
                   <Fragment key={`${id}#${i}`}>
                   <tr tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(id)}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(id); } }}
@@ -877,7 +883,7 @@ function DashboardBody() {
     return (
       <div className="rounded-xl border border-line bg-surface px-5 py-4 text-[13px] text-dim">
         <span className="text-bad">Couldn't load the overview.</span> {err}
-        <button onClick={() => void loadFast(false)} className="ml-3 text-ink underline underline-offset-2">Retry</button>
+        <button type="button" onClick={() => void loadFast(false)} className="ml-3 text-ink underline underline-offset-2">Retry</button>
       </div>
     );
   }
@@ -889,6 +895,7 @@ function DashboardBody() {
         <Skeleton className="h-5 w-[28rem] max-w-full" />
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3 xl:grid-cols-5">
           {Array.from({ length: 5 }).map((_, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each poll; the index separates repeated ids
             <div key={i} className="bg-surface px-5 py-4"><Skeleton className="h-3.5 w-20" /><Skeleton className="mt-2 h-7 w-24" /></div>
           ))}
         </div>

@@ -20,7 +20,7 @@ try {
     export { summarizeImport, importWrites } from ${JSON.stringify(join(src, 'utils/import.ts'))};
     export { startProgress, defaultTestModel, freeNamespace, isAppKey, START_PRESETS, SUB_PRESETS, bridgeState } from ${JSON.stringify(join(src, 'utils/start.ts'))};
     export { PROVIDER_PRESETS, modelStatus } from ${JSON.stringify(join(src, 'utils/providers.ts'))};
-    export { plainReason, apiLabel } from ${JSON.stringify(join(src, 'utils/words.ts'))};
+    export { plainReason, apiLabel, requestIdText } from ${JSON.stringify(join(src, 'utils/words.ts'))};
     export { extraStates, EXTRAS } from ${JSON.stringify(join(src, 'utils/extras.ts'))};
     export { parkedFor, secondsLeft, splitParks } from ${JSON.stringify(join(src, 'utils/cooldowns.ts'))};
     export { csvField, toCSV } from ${JSON.stringify(join(src, 'utils/export.ts'))};
@@ -234,6 +234,13 @@ try {
   assert.equal(m.bridgeState({ enabled: true, status: { login: 'not logged in' } }), 'signed-out');
   assert.equal(m.bridgeState({ enabled: true }), 'ready', 'no login report: let the connection test decide');
   for (const id of m.SUB_PRESETS) assert.ok(m.PROVIDER_PRESETS[id]?.bridge === id, `subscription ${id} has a bridge preset`);
+
+  // The provider request id: the id, or why there is none.
+  assert.equal(m.requestIdText({ upstream_request_id: 'req_1', bridge: false }), 'req_1');
+  assert.equal(m.requestIdText({ bridge: true }), 'none: subscription bridges have no provider id');
+  assert.equal(m.requestIdText({ slot_wait_ms: 0 }), 'none: subscription bridges have no provider id', 'a live row: the slot wait marks a bridge');
+  assert.equal(m.requestIdText({ bridge: false, slot_wait_ms: null, err: 'proxy: all combo endpoints are in five-minute cooldown' }), 'none: no provider answered');
+  assert.equal(m.requestIdText({ bridge: false }), 'none sent by the provider');
 
   console.log('Dashboard logic: links, globs, key state, buildings, attachments, settings text, countdowns, CSV, the palette, Get started, the plain words and the extras hold.');
 } finally { await rm(dir, { recursive: true, force: true }); }

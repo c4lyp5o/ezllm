@@ -36,7 +36,9 @@ function MediaView({ m, index }: { m: Media; index: number }) {
   return (
     <figure className="space-y-1.5">
       {m.kind === 'image' && <img src={m.src} alt={`Generated result ${index + 1}`} className="max-h-[420px] w-auto max-w-full rounded-lg border border-line bg-raised object-contain" />}
+      {/* biome-ignore lint/a11y/useMediaCaption: generated test media has no caption track */}
       {m.kind === 'audio' && <audio controls src={m.src} className="w-full" />}
+      {/* biome-ignore lint/a11y/useMediaCaption: generated test media has no caption track */}
       {m.kind === 'video' && <video controls src={m.src} className="max-h-[420px] w-full rounded-lg border border-line bg-black" />}
       <a href={m.src} download={`ezllm-${index + 1}.${ext}`} target="_blank" rel="noreferrer"
         className="text-[12px] text-accent underline-offset-2 hover:underline">
@@ -69,6 +71,7 @@ export function ServiceTryIt({ surface, model }: { surface: ServiceSurface; mode
   const releaseURL = () => {
     if (objectURL.current) { URL.revokeObjectURL(objectURL.current); objectURL.current = null; }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cleanup on unmount only
   useEffect(() => () => { abort.current?.abort(); releaseURL(); }, []);
 
   const needsFile = surface === 'audio_stt' || surface === 'images_edit';

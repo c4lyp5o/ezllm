@@ -219,11 +219,13 @@ func claudeLoginCheckOn(ctx context.Context, goos, bin, dir string) (state, plan
 	// Same env allowlist as bridge turns (claudebridge.EnvAllowed): the
 	// probe runs the same binary, and the full process environment would
 	// hand it EZLLM_MASTER_KEY and every provider credential for no reason.
-	// HOME is deliberately NOT overridden: the probe checks the operator's
-	// real login in dir, unlike per-turn children.
+	// HOME is inherited, not overridden: the probe checks the operator's real
+	// login in dir, unlike per-turn children. It must pass: without it the CLI
+	// falls back to the passwd entry, which a container's numeric user lacks,
+	// and crashes (uv_os_homedir ENOENT) before it reads the login.
 	env := make([]string, 0, 16)
 	for _, kv := range os.Environ() {
-		if key, _, ok := strings.Cut(kv, "="); ok && claudebridge.EnvAllowed(key) {
+		if key, _, ok := strings.Cut(kv, "="); ok && (key == "HOME" || claudebridge.EnvAllowed(key)) {
 			env = append(env, kv)
 		}
 	}

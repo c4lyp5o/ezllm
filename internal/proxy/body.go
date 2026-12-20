@@ -200,6 +200,14 @@ func prepareHopBody(body []byte, rt Route, doc *jsonbody.BodyDoc) ([]byte, *effo
 	if clamped, c := clampReasoning(body, rt.Reasoning); c != nil {
 		body, change, doc = clamped, c, nil
 	}
+	// A chat message's "tool_calls": null means no tool calls, the same as no
+	// field; strict gateways refuse the null. Only a chat-shaped request is
+	// read, and a body without one is passed on as the same bytes.
+	if rt.Surface == provider.SurfaceChat {
+		if dropped, changed := jsonbody.DropNullToolCalls(body); changed {
+			body, doc = dropped, nil
+		}
+	}
 	out, err := prepareHopBodyWire(body, rt, doc)
 	return out, change, err
 }

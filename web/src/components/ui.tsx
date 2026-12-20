@@ -142,8 +142,10 @@ export function SkeletonRows({ rows = 5, cols = 6, height = 'h-4' }: { rows?: nu
   return (
     <div className="space-y-3.5">
       {Array.from({ length: rows }).map((_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: placeholder skeleton rows have no identity
         <div key={i} className="flex items-center gap-4">
           {Array.from({ length: cols }).map((_, j) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: placeholder skeleton rows have no identity
             <Skeleton key={j} className={cx(height, j === 0 ? 'w-28' : j === cols - 1 ? 'ml-auto block h-4 w-10' : 'block h-4 w-20')} />
           ))}
         </div>
@@ -156,6 +158,7 @@ export function SkeletonCards({ n = 3 }: { n?: number }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: n }).map((_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: placeholder skeleton rows have no identity
         <div key={i} className="rounded-xl border border-line bg-surface p-4">
           <div className="flex items-center justify-between">
             <Skeleton className="h-5 w-36" />
@@ -275,6 +278,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, wide, 
   const footerNode = confirmDiscard ? (
     <div key="discard" className="flex items-center justify-end gap-3 border-t border-line bg-surface px-6 py-4" role="alertdialog" aria-label="Discard unsaved changes?">
       <span className="mr-auto text-[13px] text-dim">Discard unsaved changes?</span>
+      {/* biome-ignore lint/a11y/noAutofocus: the discard prompt focuses the safe choice */}
       <button type="button" autoFocus className={cx(btn.base, btn.ghost)} onClick={() => setConfirmDiscard(false)}>Keep editing</button>
       <button type="button" className={cx(btn.base, btn.danger)} onClick={() => { setConfirmDiscard(false); onClose(); }}>Discard</button>
     </div>
@@ -421,6 +425,7 @@ export function Combobox({ options, value, onChange, disabled, loadingText, plac
   }, [open, close]);
 
   // Keep the highlighted row visible while arrowing through a long list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: active and filtered move the highlighted row in the DOM
   useEffect(() => {
     if (!open || !listRef.current) return;
     const el = listRef.current.querySelector('[data-active="true"]') as HTMLElement | null;
@@ -432,6 +437,7 @@ export function Combobox({ options, value, onChange, disabled, loadingText, plac
   }
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: onBlur only closes the list when focus leaves the combobox
     <div ref={wrapRef} className="relative w-full"
       // Tabbing past the field closes the list. The list is focusable
       // (tabIndex -1), so clicking or scrolling it keeps focus inside.
@@ -474,6 +480,7 @@ export function Combobox({ options, value, onChange, disabled, loadingText, plac
       {open && (
         <ul
           id={listId}
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox with aria-activedescendant: the input keeps focus and drives the keys
           role="listbox"
           ref={listRef}
           tabIndex={-1}
@@ -488,8 +495,11 @@ export function Combobox({ options, value, onChange, disabled, loadingText, plac
             const isActive = i === Math.min(active, Math.max(filtered.length - 1, 0));
             const isSel = o.value === value;
             return (
+              // biome-ignore lint/a11y/useKeyWithClickEvents: a listbox with aria-activedescendant: the input keeps focus and drives the keys
+              // biome-ignore lint/a11y/useFocusableInteractive: a listbox with aria-activedescendant: the input keeps focus and drives the keys
               <li
                 key={o.value}
+                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox with aria-activedescendant: the input keeps focus and drives the keys
                 role="option"
                 id={`${listId}-option-${i}`}
                 aria-selected={isSel}
@@ -641,7 +651,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 
 export function Spinner({ className }: { className?: string }) {
   return (
-    <svg className={cx('animate-spin', className ?? 'h-3.5 w-3.5')} viewBox="0 0 24 24" fill="none">
+    <svg className={cx('animate-spin', className ?? 'h-3.5 w-3.5')} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
       <path className="opacity-90" d="M22 12A10 10 0 0 0 12 2" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
     </svg>
@@ -698,6 +708,7 @@ export function Segmented<T extends string>({
   return (
     // The selection is the style's one mark: a 1px accent line exactly as
     // wide as the chosen label, on its baseline. No filled pill.
+    // biome-ignore lint/a11y/useSemanticElements: role="group" labels a set of controls; a fieldset brings its own box model
     <div role="group" aria-label={label} className="inline-flex flex-wrap items-center gap-1">
       {options.map((o) => (
         <button

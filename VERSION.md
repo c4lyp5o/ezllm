@@ -11,7 +11,21 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.6.0**
+**Current: v2.6.1**
+
+## v2.6.1 — 2026-12-21
+
+Fixes from the ledger and the bridge updater. No schema change (still v40). No config
+changes.
+
+- **Claude bridge:** the login check gets `HOME` again, so the CLI updater can verify the
+  login and Claude updates resume.
+- **Reasoning effort:** a refusal worded "must be one of: none, low, high, max" teaches the
+  account its effort values.
+- **Chat requests:** a message with `"tool_calls": null` has that field dropped before it
+  is sent; other requests go out unchanged.
+- **Dashboard:** the row detail always shows a provider request id line with a copy
+  button, or says why there is none. The API rows gain `bridge`.
 
 ## v2.6.0 — 2026-12-17
 

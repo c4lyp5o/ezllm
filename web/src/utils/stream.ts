@@ -96,8 +96,7 @@ export function openCallStream(handlers: Handlers): () => void {
           if (done || closed) break;
           buf += decoder.decode(value, { stream: true });
           // frames end with a blank line
-          let idx: number;
-          while ((idx = buf.indexOf("\n\n")) >= 0) {
+          for (let idx = buf.indexOf("\n\n"); idx >= 0; idx = buf.indexOf("\n\n")) {
             const block = buf.slice(0, idx);
             buf = buf.slice(idx + 2);
             const frame = parseFrame(block);

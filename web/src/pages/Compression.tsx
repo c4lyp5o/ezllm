@@ -110,6 +110,7 @@ function PreviewPanel({ profile, profileId, blocked }: {
               <thead><tr className="text-left text-mute"><th className="py-1 font-medium">Stage</th><th className="py-1 text-right font-medium">Before</th><th className="py-1 text-right font-medium">After</th><th className="py-1 text-right font-medium">Saved</th></tr></thead>
               <tbody>
                 {result.stages.map((s, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: stages are positional: the order is the pipeline
                   <tr key={i} className="border-t border-line/60">
                     <td className="py-1.5">{stageLabel(s.engine)}</td>
                     <td className="py-1.5 text-right font-mono tabular-nums text-mute">{nfmt(s.pre)}</td>
@@ -155,6 +156,7 @@ function ProfileModal({ target, profiles, onClose, onSaved }: {
   // Load the draft before the first paint: with a plain effect the dialog
   // showed one frame of an empty draft, so a copy had no name yet and the form
   // counted as edited (Escape asked to discard instead of closing).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the draft only when the dialog opens or its subject changes
   useLayoutEffect(() => {
     if (!open) return;
     setErr(''); setBusy(false); setShowAll(false); setPreset(null);
@@ -163,7 +165,6 @@ function ProfileModal({ target, profiles, onClose, onSaved }: {
         : freshDraft();
     setD(next);
     initial.current = snapshot(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, template]);
 
   const update = <K extends keyof ProfileDraft>(key: K, value: ProfileDraft[K]) => setD((cur) => ({ ...cur, [key]: value }));
@@ -399,6 +400,7 @@ export default function Compression() {
   }, []);
   useEffect(() => { reload(); }, [reload]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: savingsAttempt is the retry trigger
   useEffect(() => {
     let live = true;
     setByAccount(null); setByCombo(null); setSum(null); setSavingsError(false); setPriorSaved(null);
@@ -552,6 +554,7 @@ export default function Compression() {
                   </div>
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     {(p.stages ?? []).map((stage, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: stages are positional: the order is the pipeline
                       <span key={i} className="flex items-center gap-1.5">
                         {i > 0 && <span className="text-mute" aria-hidden>→</span>}
                         <Chip tone="neutral" title={ENGINE_INFO[stage.engine]?.note}>{stageWords(stage)}</Chip>

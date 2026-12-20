@@ -267,7 +267,7 @@ export default function Stats() {
       {err && (
         <div role="alert" className="rounded-xl border border-bad/30 bg-bad-dim px-5 py-4 text-[13px] text-bad">
           {err}
-          <button onClick={() => void load()} className="ml-3 underline underline-offset-2 hover:text-ink">retry</button>
+          <button type="button" onClick={() => void load()} className="ml-3 underline underline-offset-2 hover:text-ink">retry</button>
         </div>
       )}
 

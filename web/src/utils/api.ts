@@ -222,8 +222,7 @@ export async function postKeyTestStream<T>(
     const { done, value } = await reader.read();
     if (done) break;
     buf += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
+    for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
       const raw = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
       if (!raw) continue;
@@ -430,6 +429,8 @@ export type RecentCall = {
    *  of the responses that did not serve. Empty when the provider sent none. */
   upstream_request_id?: string;
   failed_request_ids?: string;
+  /** Served by a subscription bridge, which has no provider request id. */
+  bridge?: boolean;
   saved: number; compression: string; applied: boolean; contextPre?: number; contextSaved?: number;
   // alias = the combo name (or "ns/model" for a direct route); err = the
   // verbatim ledger err column, with the leading `[<cause>]` marker when the
@@ -457,7 +458,7 @@ export type FeedRow = {
   status: number; stream?: boolean; ttft_ms?: number; total_ms?: number;
   /** Subscription-bridge wait for a CLI slot, inside total_ms (schema v37). */
   slotWaitMs?: number;
-  upstream_request_id?: string; failed_request_ids?: string;
+  upstream_request_id?: string; failed_request_ids?: string; bridge?: boolean;
   tin: number; tout: number; cread?: number; cwrite?: number; reasoning?: number; saved: number;
   /** What a REJECTED rewrite would have saved. Non-zero while `applied` is
    *  false is the proof the pipeline ran and declined (usually the minimum
@@ -493,6 +494,7 @@ export function normalizeFeedRow(raw: any): FeedRow {
     slotWaitMs: raw.slot_wait_ms == null ? undefined : num(raw.slot_wait_ms),
     upstream_request_id: raw.upstream_request_id ? String(raw.upstream_request_id) : undefined,
     failed_request_ids: raw.failed_request_ids ? String(raw.failed_request_ids) : undefined,
+    bridge: typeof raw.bridge === 'boolean' ? raw.bridge : undefined,
     tin: num(raw.tin ?? raw.tokens_in), tout: num(raw.tout ?? raw.tokens_out),
     cread: num(raw.cread ?? raw.tokens_cached_read),
     cwrite: num(raw.cwrite ?? raw.tokens_cached_write),
@@ -1014,8 +1016,7 @@ export async function chatStream(
       if (done) break;
       // Normalize after appending: CR and LF may arrive in different chunks.
       buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
-      let sep: number;
-      while ((sep = buf.indexOf('\n\n')) !== -1) {
+      for (let sep = buf.indexOf('\n\n'); sep !== -1; sep = buf.indexOf('\n\n')) {
         emit(buf.slice(0, sep));
         buf = buf.slice(sep + 2);
       }

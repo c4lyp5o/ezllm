@@ -72,6 +72,7 @@ function loadExtras(): Promise<ExtraStates> {
 /** Which extras are in use; null until loaded. A change of `key` reads again. */
 export function useExtras(key?: unknown): ExtraStates | null {
   const [states, setStates] = useState<ExtraStates | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key is the caller's reload trigger
   useEffect(() => {
     let alive = true;
     loadExtras().then((s) => { if (alive) setStates(s); }).catch(() => undefined);

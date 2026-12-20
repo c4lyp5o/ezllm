@@ -538,7 +538,8 @@ const callsCols = `ts, client, COALESCE(ip, '') AS ip, surface, alias, account, 
        COALESCE(block_pos, 0),
        COALESCE(translated, 0),
        COALESCE(err, ''), slot_wait_ms,
-       upstream_request_id, failed_request_ids`
+       upstream_request_id, failed_request_ids,
+       COALESCE((SELECT base_url FROM accounts WHERE accounts.id = calls.account_id), '')`
 
 // scanCalls maps rows projected with callsCols into the row shape the
 // dashboard and the requests explorer share.
@@ -551,12 +552,12 @@ func scanCalls(rows *sql.Rows) ([]map[string]any, error) {
 		var saved, applied, rulesFired, contextPre, contextSaved int
 		var notional, msgCount, toolCount, reqBytes, blockPos int
 		var translated int
-		var prefixSHA, sessionID, profile, errText, requestID, failedIDs string
+		var prefixSHA, sessionID, profile, errText, requestID, failedIDs, baseURL string
 		if err := rows.Scan(&ts, &client, &ip, &surface, &alias, &account, &model, &status,
 			&ttft, &total, &tin, &tout, &cread, &cwrite, &reasoning,
 			&saved, &profile, &applied, &rulesFired, &contextPre, &contextSaved,
 			&notional, &prefixSHA, &sessionID, &msgCount, &toolCount, &reqBytes, &blockPos, &translated, &errText, &slotWait,
-			&requestID, &failedIDs); err != nil {
+			&requestID, &failedIDs, &baseURL); err != nil {
 			return nil, err
 		}
 		out = append(out, map[string]any{
@@ -602,6 +603,9 @@ func scanCalls(rows *sql.Rows) ([]map[string]any, error) {
 			// words and, for rows written after the error-cause classifier
 			// shipped, the leading `[<cause>]` the dashboard renders as a chip.
 			"err": errText,
+			// Served by a subscription bridge (a loopback account): bridges
+			// have no provider request id, so the dashboard says so.
+			"bridge": provider.IsLoopbackBase(baseURL),
 		})
 	}
 	return out, rows.Err()

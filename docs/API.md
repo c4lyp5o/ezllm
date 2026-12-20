@@ -672,6 +672,10 @@ retries and failed-over hops), as `namespace/model status id` joined by `; `.
 Both are `""` when the provider sent no id, for attempts that got no response,
 for subscription bridges, and for rows recorded before the fields existed. An id
 is cut at 128 bytes and the list at 1024. The live SSE feed carries both when set, and the ledger in `GET /admin/export` includes both.
+`bridge` — `true` when the row's provider is a subscription bridge (its base URL
+is on this host), so the dashboard can say why the id is empty. `false` for
+other providers and for rows whose provider was deleted. Not on the live SSE
+feed, where a bridge row is the one with `slot_wait_ms`.
 
 ### `GET /admin/turns` → `200`
 Requests per agent-loop turn, per account and model, over `from`/`to` (RFC 3339, `[from, to)`,

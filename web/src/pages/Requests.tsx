@@ -12,6 +12,7 @@ import {
   type FeedRow, type RangeKey, type RequestSort, type RequestsResp,
 } from '../utils/api';
 import { CauseChip, CopyButton, SectionLabel, Segmented, btn, cx, inputCls, labelCls } from '../components/ui';
+import { requestIdText } from '../utils/words';
 import { Stagger, StaggerItem } from '../components/motion';
 import { ExportButtons } from '../components/ExportButtons';
 import type { Column } from '../utils/export';
@@ -77,7 +78,7 @@ function RowDetail({ r }: { r: FeedRow }) {
     ['time', r.ts], ['client', r.client || '–'], ['surface', r.surface || '–'],
     ['provider · combo', [r.account, r.alias].filter(Boolean).join(' · ') || '–'],
     ['caller address', r.ip || '–'],
-    ['provider request id', r.upstream_request_id || '–'],
+    ['provider request id', requestIdText(r)],
     ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
     ['stream', r.stream ? `yes · first token ${r.ttft_ms ?? '–'} ms` : 'no'],
     ...(r.slotWaitMs != null ? [['bridge slot wait', `${nfmt(r.slotWaitMs)} ms (part of the total)`] as [string, string]] : []),
@@ -97,6 +98,7 @@ function RowDetail({ r }: { r: FeedRow }) {
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        {r.upstream_request_id && <CopyButton text={r.upstream_request_id} label="Copy request id" />}
         {r.error && <CopyButton text={r.error} label="Copy error" />}
         <CopyButton text={JSON.stringify(r, null, 2)} label="Copy row as JSON" />
         {(r.account || r.model) && (

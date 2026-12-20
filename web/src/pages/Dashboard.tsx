@@ -42,6 +42,7 @@ import {
   Chip, CauseChip, EmptyState, HeaderAside, SectionLabel, Segmented, Skeleton, SkeletonRows, Spinner,
   CopyButton, btn, clockTime, cx, inputCls, relTime, fmtDuration, fmtMs, fmtUptime, formatTokens, nfmt, pct,
 } from '../components/ui';
+import { requestIdText } from '../utils/words';
 
 // The trend keeps its own 7-day window whatever range the totals show. The
 // ledger cannot sub-divide a day, so the trend is only honest across several.
@@ -332,7 +333,7 @@ function CallDetail({ r }: { r: RecentCall }) {
     ['time', r.ts], ['client', r.client || '–'], ['surface', r.surface],
     ['provider · combo', [r.account, r.alias].filter(Boolean).join(' · ') || '–'],
     ['caller address', r.ip || '–'],
-    ['provider request id', r.upstream_request_id || '–'],
+    ['provider request id', requestIdText(r)],
     ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
   ];
   const link = `/requests?${new URLSearchParams({ account: r.account, model: r.model, range: '24h' })}`;
@@ -359,6 +360,7 @@ function CallDetail({ r }: { r: RecentCall }) {
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
+        {r.upstream_request_id && <CopyButton text={r.upstream_request_id} label="Copy request id" />}
         {r.err && <CopyButton text={r.err} label="Copy error" />}
         <CopyButton text={JSON.stringify(r, null, 2)} label="Copy row as JSON" />
         <Link to={link} className={cx(btn.base, btn.ghost, '!h-7 !px-3 !text-[12px]')}>Same model in Requests</Link>

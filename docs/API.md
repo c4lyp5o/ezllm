@@ -1169,6 +1169,14 @@ merge: a refusal that names only a mandate keeps the stored list, and a mandate 
 Only catalogued models are learned. No HTTP response field changes; design:
 docs/design/reasoning-effort-design.md.
 
+### Null `tool_calls` in chat requests
+
+A Chat Completions request whose messages carry `"tool_calls": null` reaches the provider without
+that member: no tool calls, the same as an absent field. Some gateways refuse the null with "expected
+array, received null". Only a member of a message object, with the literal value `null`, is removed;
+the other bytes are sent as the client wrote them, and a request without one is sent unchanged.
+Anthropic, Responses and other request shapes are not read. No HTTP response field changes.
+
 ### Usage reported by retries and failed hops
 
 A delivered request retains its normal ledger row. Each earlier upstream

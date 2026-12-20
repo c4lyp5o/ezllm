@@ -152,6 +152,9 @@ var (
 	// arrive escaped (\"off\") when the refusal is read back out of a JSON
 	// body or a ledger row, so the backslash is optional on both sides.
 	// reOffNotAllowed: "reasoning effort none is not allowed", "'off' is not allowed".
+	// reasoning_effort must be one of: none, low, high, max (request id: …)
+	// TokenRouter's wording: a bare comma list, ended by whatever follows it.
+	reMustBeOneOf   = regexp.MustCompile(`(?i)(?:reasoning|effort)[^.:]{0,30}?must be one of\s*:?\s*([a-zA-Z][a-zA-Z_-]{1,12}(?:\s*,\s*[a-zA-Z][a-zA-Z_-]{1,12})*)`)
 	reOffNotAllowed = regexp.MustCompile(`(?:reasoning|thinking|effort)[^.]*\b(?:none|off|disabled)\b['"\\]*\s+is not allowed`)
 	reQuoted        = regexp.MustCompile(`\\?"([a-zA-Z][a-zA-Z_-]{1,12})\\?"`)
 )
@@ -185,6 +188,8 @@ func ParseReasoningRule(status int, body []byte) ReasoningRule {
 		if len(r.Allowed) > maxVocabulary {
 			r.Allowed = nil
 		}
+	} else if m := reMustBeOneOf.FindStringSubmatch(text); m != nil {
+		r.Allowed = splitVocab(m[1])
 	}
 
 	// "Reasoning is mandatory for this endpoint and cannot be disabled",

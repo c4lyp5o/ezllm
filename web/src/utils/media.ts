@@ -62,7 +62,7 @@ export function extractMedia(data: unknown, surface: string): Extracted {
       }
       return;
     }
-    if (Array.isArray(v)) { v.forEach((x) => walk(x, key, depth + 1)); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x, key, depth + 1); return; }
     if (typeof v === 'object') {
       for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, k, depth + 1);
     }

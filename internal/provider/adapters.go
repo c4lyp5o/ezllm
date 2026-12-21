@@ -196,8 +196,10 @@ func isTokenRouter(acct Account) bool {
 	return err == nil && strings.EqualFold(u.Scheme, "https") && strings.EqualFold(u.Hostname(), "api.tokenrouter.com")
 }
 
-// isLoopbackBase reports a base URL on this host (127.0.0.0/8, ::1,
+// IsLoopbackBase reports a base URL on this host (127.0.0.0/8, ::1,
 // localhost): the in-process subscription bridges, never a remote gateway.
+func IsLoopbackBase(base string) bool { return isLoopbackBase(base) }
+
 func isLoopbackBase(base string) bool {
 	u, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {

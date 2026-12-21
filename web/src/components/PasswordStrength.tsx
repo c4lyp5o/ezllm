@@ -13,6 +13,7 @@ export default function PasswordStrength({ password }: { password: string }) {
   const s = passwordStrength(password);
   return (
     <div className="mt-2" aria-live="polite">
+      {/* biome-ignore lint/a11y/useSemanticElements: the meter role names a row of bars that <meter> cannot draw */}
       <div className="flex gap-1" role="meter" aria-label="Password strength"
         aria-valuemin={0} aria-valuemax={4} aria-valuenow={s.score} aria-valuetext={s.label}>
         {[1, 2, 3, 4].map((seg) => (

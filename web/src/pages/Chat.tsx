@@ -147,6 +147,7 @@ function Scroller({ follow, label, children }: { follow: string; label: string; 
   // Content can change height without any scroll event (a spinner row leaving
   // shrinks it to meet the reader), so every change re-measures: follow if the
   // reader was at the bottom, and keep the "jump" chip honest either way.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: every follow change re-measures; measure reads refs only
   useLayoutEffect(() => {
     const el = ref.current;
     resized.current = performance.now();
@@ -159,6 +160,7 @@ function Scroller({ follow, label, children }: { follow: string; label: string; 
   // as a stream ends) the bottom moves away with no scroll event, and the
   // next small upward clamp would read as the reader leaving.
   const inner = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the observer is set up once; measure reads refs only
   useEffect(() => {
     const node = inner.current;
     if (!node || !ref.current || typeof ResizeObserver === 'undefined') return;
@@ -269,6 +271,7 @@ function TurnView({
           <>
             {images.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
+                {/* biome-ignore lint/suspicious/noArrayIndexKey: attachments have no id and their chips hold no state */}
                 {images.map((p, pi) => <img key={pi} src={p.image_url.url} alt={`attachment ${pi + 1}`} className="max-h-36 rounded border border-line object-contain" />)}
               </div>
             )}
@@ -362,6 +365,7 @@ export default function Chat() {
   latest.current = columns;
   useEffect(() => () => saveSession(latest.current), []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: catalogAttempt is the retry trigger
   useEffect(() => {
     let live = true;
     setLoading(true); setCatalogError('');
@@ -575,6 +579,7 @@ export default function Chat() {
   const sendable = sendTargets.length > 0 && (input.trim().length > 0 || pending.length > 0) && !paramProblems;
   const busy = columns.some((c) => c.busy);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pending is what buildContent reads
   const send = useCallback(async () => {
     const text = input.trim();
     if (!sendable) return;
@@ -638,6 +643,7 @@ export default function Chat() {
 
   // Composer niceties: it grows with its text, Up recalls the last message, and
   // images can be pasted or dropped in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resize the textarea whenever its text changes
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -672,11 +678,11 @@ export default function Chat() {
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setSystemOpen((v) => !v)} className={headBtn} aria-expanded={systemOpen}>
             System prompt
-            {systemDirty && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-accent" aria-label="modified" />}
+            {systemDirty && <span role="img" className="ml-1 h-1.5 w-1.5 rounded-full bg-accent" aria-label="modified" />}
           </button>
           <button type="button" onClick={() => setParamsOpen((v) => !v)} className={headBtn} aria-expanded={paramsOpen}>
             Parameters
-            {paramsSet && <span className="ml-1 h-1.5 w-1.5 rounded-full bg-accent" aria-label="set" />}
+            {paramsSet && <span role="img" className="ml-1 h-1.5 w-1.5 rounded-full bg-accent" aria-label="set" />}
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -853,6 +859,7 @@ export default function Chat() {
         })}
       </div>
 
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the composer is a file drop target; the attach button is the keyboard path */}
       <section
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}
         className={cx('shrink-0 rounded-xl border bg-surface px-4 py-3 shadow-[0_1px_0_rgba(255,255,255,0.03)] transition-colors', dragging ? 'border-accent' : 'border-line')}>
@@ -862,6 +869,7 @@ export default function Chat() {
               transition={{ duration: DUR.base, ease: [0.22, 1, 0.36, 1] }}
               className="mb-2 flex list-none flex-wrap gap-2 overflow-hidden p-0">
               {pending.map((p, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: attachments have no id and their chips hold no state
                 <AttachmentChip key={`${p.name}-${i}`} {...p} onRemove={() => setPending((cur) => cur.filter((_, j) => j !== i))} />
               ))}
             </motion.ul>

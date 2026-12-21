@@ -98,6 +98,7 @@ function RuleModal({ target, accounts, rules, onClose, onSave }: {
 
   // Load the draft before the first paint: with a plain effect the dialog
   // showed one frame of an empty draft (Save enabled, Escape asked to discard).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the draft only when the dialog opens or its subject changes
   useLayoutEffect(() => {
     if (!open) return;
     setErr(''); setSaving(false); setShowAll(false); setModelQuery('');
@@ -107,7 +108,6 @@ function RuleModal({ target, accounts, rules, onClose, onSave }: {
         : newDraft(first);
     setD(next);
     initial.current = snapshot(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, template]);
 
   // The model list follows the chosen provider.
@@ -120,6 +120,7 @@ function RuleModal({ target, accounts, rules, onClose, onSave }: {
   }, [open, d.account_id]);
   // A provider swap invalidates the filter: results are provider-scoped, so a
   // leftover query would silently hide everything and look like a bug.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clear the model search when the account changes
   useEffect(() => { setModelQuery(''); }, [d.account_id]);
 
   const set = (p: Partial<Draft>) => setD((cur) => ({ ...cur, ...p }));
@@ -179,6 +180,7 @@ function RuleModal({ target, accounts, rules, onClose, onSave }: {
               placeholder={`Search ${nfmt(list.length)} model${list.length === 1 ? '' : 's'}…`}
               value={modelQuery} onChange={(e) => setModelQuery(e.target.value)} />
           )}
+          {/* biome-ignore lint/a11y/useSemanticElements: role="group" labels a set of controls; a fieldset brings its own box model */}
           <div id="rl-model-list" role="group" aria-label="models"
             className={cx('max-h-48 space-y-0.5 overflow-y-auto rounded-lg border bg-raised p-1.5', showAll && errors.models ? 'border-bad/60' : 'border-line')}>
             {models === null ? (

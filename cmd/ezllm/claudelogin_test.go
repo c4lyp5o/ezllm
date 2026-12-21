@@ -39,3 +39,29 @@ func TestClaudeLoginCheckPerSystem(t *testing.T) {
 		}
 	}
 }
+
+// The probe filters the environment, but HOME must reach the CLI: without it
+// the CLI looks up the passwd entry, which a container's numeric user lacks,
+// and crashes before it reads the login. Secrets still stay out.
+func TestClaudeLoginCheckPassesHome(t *testing.T) {
+	t.Setenv("USER", "operator")
+	t.Setenv("LOGNAME", "operator")
+	t.Setenv("HOME", "/home/operator")
+	t.Setenv("EZLLM_MASTER_KEY", "secret")
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := `#!/bin/sh
+[ "$HOME" = /home/operator ] || { echo 'uv_os_homedir' >&2; exit 1; }
+[ -z "$EZLLM_MASTER_KEY" ] || exit 1
+echo '{'; echo '  "loggedIn": true'; echo '}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, plan := claudeLoginCheckOn(context.Background(), "linux", bin, dir); got != "logged-in" {
+		t.Fatalf("state = %q (%s), want logged-in", got, plan)
+	}
+}

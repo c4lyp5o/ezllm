@@ -177,6 +177,7 @@ export function CountUp({
 
   // First paint: the number is already in the node before the effect runs, so
   // there is no flash of an empty span.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: first paint only; later values animate through the spring
   useEffect(() => {
     if (ref.current) ref.current.textContent = fmt.current(value);
   }, []);

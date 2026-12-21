@@ -155,18 +155,21 @@ export function Markdown({ text, className }: { text: string; className?: string
           case 'quote':
             return (
               <blockquote key={k} className="border-l-2 border-accent/50 pl-3 text-mute italic">
+                {/* biome-ignore lint/suspicious/noArrayIndexKey: parsed lines of one block, rebuilt whole on every render */}
                 {b.text.split('\n').map((l, li) => <div key={`${k}-${li}`}>{inline(l, `${k}-${li}`)}</div>)}
               </blockquote>
             );
           case 'ul':
             return (
               <ul key={k} className="list-disc space-y-1 pl-5">
+                {/* biome-ignore lint/suspicious/noArrayIndexKey: parsed lines of one block, rebuilt whole on every render */}
                 {b.items.map((it, ii) => <li key={`${k}-${ii}`}>{inline(it, `${k}-${ii}`)}</li>)}
               </ul>
             );
           case 'ol':
             return (
               <ol key={k} className="list-decimal space-y-1 pl-5">
+                {/* biome-ignore lint/suspicious/noArrayIndexKey: parsed lines of one block, rebuilt whole on every render */}
                 {b.items.map((it, ii) => <li key={`${k}-${ii}`}>{inline(it, `${k}-${ii}`)}</li>)}
               </ol>
             );
@@ -174,6 +177,7 @@ export function Markdown({ text, className }: { text: string; className?: string
             return (
               <p key={k} className="whitespace-pre-wrap">
                 {b.lines.map((l, li) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: parsed lines of one block, rebuilt whole on every render
                   <Fragment key={`${k}-${li}`}>
                     {li > 0 && <br />}
                     {inline(l, `${k}-${li}`)}

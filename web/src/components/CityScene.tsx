@@ -69,7 +69,7 @@ type Live = {
 
 const poly = (ctx: CanvasRenderingContext2D, pts: Pt[], fill: string) => {
   ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  pts.forEach((p, i) => { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); });
   ctx.closePath();
   ctx.fillStyle = fill;
   ctx.fill();
@@ -141,6 +141,7 @@ export default function CityScene({
   const signRefs = useRef(new Map<string, HTMLButtonElement>());
   const [signs, setSigns] = useState<Sign[]>([]);
   const signKey = placed.map((p) => `${p.b.id}:${p.b.health}:${p.h}:${Math.round(p.b.tpm)}:${p.b.calls}:${p.b.errors}`).join('|');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: signKey stands for placed; mode/hot/selected/narrow resize the signs in the DOM; headroom and size are read through the refit state
   useLayoutEffect(() => {
     if (!size.w) return;
     const order = [...placed].sort((a, b) => (b.c + b.r) - (a.c + a.r));
@@ -167,7 +168,7 @@ export default function CityScene({
       const top = tops.get(bx.id) ?? bx.y;
       return { id: bx.id, left: bx.x, top, anchor: { x: bx.x + bx.w / 2, y: top + bx.h }, roof: bx.roof };
     }));
-  }, [signKey, view, mode, hot, selected, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [signKey, view, mode, hot, selected, narrow]);
 
   // Size: follow the host box.
   useEffect(() => {
@@ -201,6 +202,7 @@ export default function CityScene({
   live.current = { placed, rows, perRow, view, mode, hot, selected, signs, ceiling, still };
 
   const stillKey = still ? `${signKey}|${mode}|${hot}|${selected}|${ceiling}|${signs.map((s) => `${s.left},${s.top}`).join(';')}` : '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the loop reads everything through live.current so it never restarts on a re-render; still/stillKey redraw a still frame
   useEffect(() => {
     const cv = canvas.current;
     if (!cv || !size.w || !size.h) return;
@@ -226,7 +228,7 @@ export default function CityScene({
     document.addEventListener('visibilitychange', onVisible);
     return () => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', onVisible); };
     // A still scene redraws only when something it shows changes.
-  }, [size, still, stillKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [size, still, stillKey]);
 
   // Hit test on the canvas: building bodies, front first.
   const pick = (clientX: number, clientY: number): string | null => {
@@ -245,12 +247,14 @@ export default function CityScene({
 
   const ticks = rulerTicks(ceiling);
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: pointer moves only hover the canvas scene; the signs are the keyboard path
     <div ref={host} className="nbhd-scene" data-mode={mode} data-ceiling={ceiling} data-headroom={Math.round(headroom)} data-still={still ? '1' : '0'}
       onMouseMove={(e) => { if (e.target === canvas.current) onHover(pick(e.clientX, e.clientY)); }}
       onMouseLeave={() => onHover(null)}>
       <canvas ref={canvas} className="nbhd-canvas" aria-hidden
         onClick={(e) => { const id = pick(e.clientX, e.clientY); if (id) onSelect(id); }} />
       {!drawn && <div className="nbhd-scene-loading"><CityLoading label="Laying out the streets…" /></div>}
+      {/* biome-ignore lint/a11y/useSemanticElements: role="group" labels a set of controls; a fieldset brings its own box model */}
       <div className="nbhd-signs" role="group"
         aria-label={`City of ${buildings.length} providers. Height scale up to ${formatTokens(ceiling)} tokens per minute, ruler at ${ticks.map((t) => formatTokens(t)).join(', ')}.`}>
         {placed.map((p) => {
@@ -368,7 +372,7 @@ export default function CityScene({
     if (st.hot === b.id || st.selected === b.id) {
       ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 2 / st.view.s;
       ctx.beginPath();
-      [up(A, h), up(B, h), up(Cc, h), up(D, h)].forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      [up(A, h), up(B, h), up(Cc, h), up(D, h)].forEach((q, i) => { if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
       ctx.closePath(); ctx.stroke();
     }
     if (off) {

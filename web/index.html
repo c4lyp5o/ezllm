@@ -23,11 +23,11 @@
       // one that never did. Stored choice, or dark. That is all.
       (function () {
         try {
-          var t = localStorage.getItem('ezllm.theme') === 'light' ? 'light' : 'dark';
-          var root = document.documentElement;
+          const t = localStorage.getItem('ezllm.theme') === 'light' ? 'light' : 'dark';
+          const root = document.documentElement;
           root.classList.toggle('dark', t === 'dark');
           root.classList.toggle('light', t === 'light');
-          var meta = document.querySelector('meta[name="theme-color"]');
+          const meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', t === 'dark' ? '#171719' : '#f9fafb');
         } catch (e) {
           /* storage blocked or an exotic engine: class="dark" is already on

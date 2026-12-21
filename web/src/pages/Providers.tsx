@@ -1037,6 +1037,7 @@ function ModelsDrawer({ id, syncedAt }: { id: number; syncedAt?: string }) {
       .catch((e) => setErr(e instanceof Error ? e.message : 'failed to load models'));
   }, [id]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: syncedAt reloads the models after a catalog sync
   useEffect(() => {
     let alive = true;
     get<ModelRow[]>(`/admin/accounts/${id}/models`)
@@ -1573,6 +1574,7 @@ function QuotaModal({ account, onClose, onRead }: { account: Account; onClose: (
   const [rulesError, setRulesError] = useState(false);
   const [rulesAttempt, setRulesAttempt] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onRead is a notification; a new identity must not rebuild load
   const load = useCallback(() => {
     setBusy(true);
     setErr(null);
@@ -1588,6 +1590,7 @@ function QuotaModal({ account, onClose, onRead }: { account: Account; onClose: (
   }, [account.id]);
 
   useEffect(() => { load(); }, [load]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rulesAttempt is the retry trigger
   useEffect(() => {
     let alive = true;
     setRules(null); setRulesError(false);
@@ -2014,7 +2017,7 @@ export default function Providers() {
   const toggleOne = (id: number) => setOpenIds((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleAll = () => setOpenIds((cur) => {
     const n = new Set(cur);
-    if (allOpen) shown.forEach((a) => n.delete(a.id)); else shown.forEach((a) => n.add(a.id));
+    for (const a of shown) { if (allOpen) n.delete(a.id); else n.add(a.id); }
     return n;
   });
 

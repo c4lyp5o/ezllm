@@ -38,3 +38,17 @@ export function plainReason(s: string | null | undefined): string {
   for (const [re, to] of WORDS) out = out.replace(re, to);
   return out;
 }
+
+/** The provider request id a ledger row shows: the id itself; why there is
+ *  none for a subscription bridge (they have no provider id) or for a request
+ *  ezllm answered itself; otherwise that the provider sent none. Live feed rows
+ *  carry no bridge flag, so a bridge's slot wait stands in for it. */
+export function requestIdText(r: {
+  upstream_request_id?: string; bridge?: boolean; slot_wait_ms?: number | null; slotWaitMs?: number;
+  err?: string; error?: string;
+}): string {
+  if (r.upstream_request_id) return r.upstream_request_id;
+  if (r.bridge ?? (r.slot_wait_ms != null || r.slotWaitMs != null)) return 'none: subscription bridges have no provider id';
+  if ((r.err ?? r.error ?? '').startsWith('proxy:')) return 'none: no provider answered';
+  return 'none sent by the provider';
+}

@@ -4,6 +4,23 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+## v2.6.1 — Bridge login check and ledger fixes
+
+- **The Claude login check gets `HOME`.** The check ran the CLI with only the allowed
+  environment variables, and in the container the user has no home directory entry, so
+  the CLI crashed. The updater read that as a failed login and held Claude updates since
+  2026-12-15.
+- **The effort vocabulary is learned from a bare list.** Some providers refuse an effort
+  with "must be one of: none, low, high, max"; ezllm now reads that list and clamps later
+  requests to it.
+- **`"tool_calls": null` is dropped from chat messages.** Some providers refuse the null;
+  the field is removed and every other byte is sent as the client wrote it. Anthropic and
+  Responses requests are not touched.
+- **The row detail explains a missing request id.** It shows the provider's id with a copy
+  button, or says a subscription bridge has none, no provider answered, or the provider
+  sent none. API rows gain a `bridge` field.
+- **Web lint is clean and runs in CI.**
+
 ## v2.6.0 — Provider request ids
 
 - **The ledger keeps the provider's request id.** Each row records the id of the response

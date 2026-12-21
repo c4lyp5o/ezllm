@@ -1,0 +1,6 @@
+import{Mt as e,nt as t}from"./ui-ByXdnHjQ.js";function n(n){let r=!1,i=0,a=null,o=null,s=e=>{let t=``,n=``;for(let r of e.split(`
+`))r.startsWith(`event:`)?t=r.slice(6).trim():r.startsWith(`data:`)&&(n+=r.slice(5).trim());if(!t||!n)return null;try{return{event:t,payload:JSON.parse(n)}}catch{return null}};return(async()=>{for(;!r;){a=new AbortController;try{let o=await fetch(`/admin/stream`,{cache:`no-store`,signal:a.signal});if(o.status===401){r=!0,t();try{sessionStorage.setItem(`ezllm.admin.rejected`,`1`)}catch{}window.location.reload();return}if(!o.ok||!o.body)throw Error(`stream HTTP ${o.status}`);i=0;let c=o.body.getReader(),l=new TextDecoder,u=``;for(;;){let{done:t,value:i}=await c.read();if(t||r)break;u+=l.decode(i,{stream:!0});for(let t=u.indexOf(`
+
+`);t>=0;t=u.indexOf(`
+
+`)){let r=u.slice(0,t);u=u.slice(t+2);let i=s(r);if(!i)continue;let a=i.payload.calls??[];if(i.event===`snapshot`)n.onSnapshot({calls:a.map(e),ts:i.payload.ts,dropped:i.payload.dropped});else if(i.event===`calls`){let t=a.map(e);t.length&&n.onCalls(t)}}}}catch(e){if(r)return;n.onError?.(String(e))}if(r)return;i+=1;let c=Math.min(15e3,1e3*2**Math.min(i,4));await new Promise(e=>{o=setTimeout(e,c)})}})(),()=>{r=!0,a?.abort(),o&&clearTimeout(o)}}export{n as t};

@@ -222,6 +222,7 @@ export default function Economics() {
 
       {loading && !summary ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each report; the index separates repeated rows */}
           {Array.from({ length: 4 }).map((_, i) => <StatCard key={i} label="loading" value="…" />)}
         </div>
       ) : (
@@ -441,6 +442,7 @@ export default function Economics() {
                         </thead>
                         <tbody className="font-mono tnum">
                           {costRows.map((r, i) => (
+                            // biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each report; the index separates repeated rows
                             <tr key={`${r.day}-${r.account_id}-${r.model}-${i}`}
                               className="border-b border-line/50 transition-colors last:border-0 hover:bg-wash">
                               <td className="px-4 py-2 text-dim">{r.day}</td>
@@ -494,6 +496,7 @@ export default function Economics() {
                   </thead>
                   <tbody className="font-mono tnum">
                     {rows.map((r, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: rows are rebuilt whole from each report; the index separates repeated rows
                       <tr key={`${r.ts}-${i}`} className="border-b border-line/50 transition-colors last:border-0 hover:bg-wash">
                         <td className="whitespace-nowrap px-5 py-2 text-mute" title={r.ts}>
                           {new Date(r.ts).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}

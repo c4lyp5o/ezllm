@@ -181,7 +181,7 @@ export default function RailwayBackground() {
       paths.forEach((path) => {
         ctx.beginPath();
         ctx.moveTo(path.segments[0].p0.x, path.segments[0].p0.y);
-        path.segments.forEach((seg) => ctx.bezierCurveTo(seg.p1.x, seg.p1.y, seg.p2.x, seg.p2.y, seg.p3.x, seg.p3.y));
+        for (const seg of path.segments) ctx.bezierCurveTo(seg.p1.x, seg.p1.y, seg.p2.x, seg.p2.y, seg.p3.x, seg.p3.y);
         ctx.strokeStyle = path.color;
         ctx.globalAlpha = 0.13;
         ctx.lineWidth = 1.5;

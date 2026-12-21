@@ -13,7 +13,7 @@ file in the same commit, or the test fails.
 
 **Current: v2.6.1**
 
-## v2.6.1 — 2026-12-21
+## v2.6.1 — 2026-12-22
 
 Fixes from the ledger and the bridge updater. No schema change (still v40). No config
 changes.

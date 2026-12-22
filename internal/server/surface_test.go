@@ -1,0 +1,162 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// failingAuth is a store that cannot answer.
+type failingAuth struct{}
+
+func (failingAuth) ClientByToken(context.Context, string) (string, []string, error) {
+	return "", nil, errors.New("database is locked")
+}
+
+// A store that cannot answer is not a bad key: 401 makes a client drop a good
+// key or ask its user to sign in again.
+func TestAuthStoreFailureIsNotAnInvalidToken(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {}, func(o *Options) { o.Auth = failingAuth{} })
+	code, _, body := h.do("GET", "/v1/models", "tok-infer", "")
+	if code != http.StatusServiceUnavailable || strings.Contains(body, "database is locked") {
+		t.Fatalf("store failure = %d %s, want 503 without the internal error", code, body)
+	}
+}
+
+// An endpoint ezllm does not have answers in the API's own error shape, for
+// every method, and names itself. It used to be a bare 405 or the dashboard.
+func TestUnknownEndpointsAnswerJSON404(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
+	for _, c := range [][2]string{
+		{"POST", "/v1/completions"}, {"GET", "/v1/files"}, {"DELETE", "/v1/files/f1"},
+		{"GET", "/v1beta/files"}, {"POST", "/v1beta/files"}, {"GET", "/api/tags"}, {"POST", "/api/chat"},
+		{"PUT", "/admin/nothing"},
+	} {
+		code, _, body := h.do(c[0], c[1], "tok-infer", `{}`)
+		if code != http.StatusNotFound || !strings.HasPrefix(body, `{"error":`) || !strings.Contains(body, c[1]) {
+			t.Errorf("%s %s = %d %.120s, want a JSON 404 naming it", c[0], c[1], code, body)
+		}
+	}
+	if code, _, body := h.do("GET", "/providers", "", ""); code != 200 || !strings.Contains(strings.ToLower(body), "<!doctype html") {
+		t.Errorf("a dashboard page = %d %.60s, want the shell", code, body)
+	}
+}
+
+// A browser SDK sends headers of its own (the OpenAI one a dozen
+// x-stainless-*). One the preflight does not grant blocks the whole call.
+func TestCORSPreflightGrantsTheHeadersAskedFor(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
+	req := httptest.NewRequest("OPTIONS", "/v1/chat/completions", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "authorization,x-ezllm-session,x-stainless-lang")
+	resp := httptest.NewRecorder()
+	h.handler.ServeHTTP(resp, req)
+	got := strings.ToLower(resp.Header().Get("Access-Control-Allow-Headers"))
+	for _, want := range []string{"authorization", "x-ezllm-session", "x-stainless-lang"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Allow-Headers = %q, want %s", got, want)
+		}
+	}
+}
+
+// An IPv6 host owns a whole /64: counting single addresses gave it endless
+// guesses, and let it fill the source table and lock everyone else out.
+func TestLoginLimiterCountsAnIPv6NetworkOnce(t *testing.T) {
+	if a, b := loginSource("2001:db8:1:2::1"), loginSource("2001:db8:1:2:ffff::9"); a != b {
+		t.Errorf("one /64 counts as two sources: %s, %s", a, b)
+	}
+	if a, b := loginSource("2001:db8:1:2::1"), loginSource("2001:db8:1:3::1"); a == b {
+		t.Errorf("two /64s share %s", a)
+	}
+	defer clearLoginAttempts(loginSource("2001:db8:9:9::"))
+	for i := range maxLoginAttempts {
+		finish, ok := reserveLogin(fmt.Sprintf("2001:db8:9:9::%x", i+1))
+		if !ok {
+			t.Fatalf("attempt %d refused", i+1)
+		}
+		finish(true, false)
+	}
+	if _, ok := reserveLogin("2001:db8:9:9::ffff"); ok {
+		t.Error("a new address in the same /64 got more guesses")
+	}
+	for _, ip := range []string{"203.0.113.7", "not-an-address"} {
+		if got := loginSource(ip); got != ip {
+			t.Errorf("loginSource(%s) = %s", ip, got)
+		}
+	}
+}
+
+// A panic after the answer started must break the connection. Ending it
+// cleanly, with an error object appended, reads as a complete answer.
+func TestPanicMidAnswerBreaksTheConnection(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
+	srv := httptest.NewServer(h.server.WrapForTest(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "data: partial\n\n")
+		w.(http.Flusher).Flush()
+		panic("mid-stream")
+	})))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err == nil {
+		t.Fatalf("the answer ended cleanly: %q", body)
+	}
+}
+
+// EZLLM_CORS_ORIGINS takes origins, and refuses what a browser never sends.
+func TestParseCORSOrigins(t *testing.T) {
+	got, err := ParseCORSOrigins(" https://App.example.com , http://localhost:3000,")
+	if err != nil || strings.Join(got, " ") != "https://app.example.com http://localhost:3000" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if got, err := ParseCORSOrigins(""); err != nil || len(got) != 0 {
+		t.Fatalf("empty = %q, %v; want any origin", got, err)
+	}
+	for _, bad := range []string{"app.example.com", "https://app.example.com/", "https://a.example.com https://b.example.com"} {
+		if _, err := ParseCORSOrigins(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// Revoking a session ends its open live feed, not only its next request.
+func TestLiveFeedEndsWithItsSession(t *testing.T) {
+	defer func(d time.Duration) { streamHeartbeat = d }(streamHeartbeat)
+	streamHeartbeat = 20 * time.Millisecond
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
+	ctx := context.Background()
+	setupDashboard(t, h, "live-feed-password")
+	token, err := h.db.DashboardLogin(ctx, "live-feed-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req := httptest.NewRequest("GET", "/admin/stream", nil).WithContext(reqCtx)
+	req.AddCookie(&http.Cookie{Name: "ezllm_session", Value: token})
+	done := make(chan struct{})
+	go func() { h.handler.ServeHTTP(httptest.NewRecorder(), req); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the feed ended while the session was good")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := h.db.RevokeAllDashboardSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if reqCtx.Err() != nil {
+		t.Fatal("the feed outlived its session")
+	}
+}

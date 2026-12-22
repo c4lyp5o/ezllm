@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,13 @@ func TestBootChild(t *testing.T) {
 // or to its exit when it refuses to start.
 func bootOnce(t *testing.T, dir, yaml string, env ...string) string {
 	t.Helper()
+	return bootWith(t, dir, yaml, func(string) {}, env...)
+}
+
+// bootWith is bootOnce that calls probe with the running ezllm's URL.
+func bootWith(t *testing.T, dir, yaml string, probe func(url string), env ...string) string {
+	t.Helper()
+	addr := freeAddr(t)
 	cfg := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfg, []byte("listen: 127.0.0.1:1\n"+yaml), 0o600); err != nil {
 		t.Fatal(err)
@@ -40,7 +48,7 @@ func bootOnce(t *testing.T, dir, yaml string, env ...string) string {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBootChild$")
 	cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"),
-		"EZLLM_TEST_BOOT_CONFIG=" + cfg, "EZLLM_DATA_DIR=" + dir, "EZLLM_ADDR=" + freeAddr(t),
+		"EZLLM_TEST_BOOT_CONFIG=" + cfg, "EZLLM_DATA_DIR=" + dir, "EZLLM_ADDR=" + addr,
 		"EZLLM_DASHBOARD_PASSWORD=throwaway-password", "EZLLM_PRICE_REFRESH=off", "EZLLM_UPDATE_CHECK=off",
 	}, env...)
 	out, err := cmd.StdoutPipe()
@@ -55,6 +63,7 @@ func bootOnce(t *testing.T, dir, yaml string, env ...string) string {
 	for sc := bufio.NewScanner(out); sc.Scan(); {
 		log.WriteString(sc.Text() + "\n")
 		if strings.Contains(sc.Text(), " listening addr=") {
+			probe("http://" + addr)
 			break
 		}
 	}
@@ -166,4 +175,34 @@ func TestBootRefusesALostMasterKey(t *testing.T) {
 	if _, err := os.Stat(key); !os.IsNotExist(err) {
 		t.Fatal("a new key file was made")
 	}
+}
+
+// EZLLM_CORS_ORIGINS reaches the server: the dashboard has long said to set it,
+// and nothing read it.
+func TestBootReadsCORSOrigins(t *testing.T) {
+	if log := bootOnce(t, t.TempDir(), "", "EZLLM_CORS_ORIGINS=app.example.com"); strings.Contains(log, " listening ") || !strings.Contains(log, "EZLLM_CORS_ORIGINS") {
+		t.Fatalf("a value that is not an origin must stop the start:\n%s", log)
+	}
+	bootWith(t, t.TempDir(), "", func(url string) {
+		for origin, want := range map[string]string{"https://app.example.com": "https://app.example.com", "https://other.example.com": ""} {
+			req, _ := http.NewRequest("OPTIONS", url+"/v1/models", nil)
+			req.Header.Set("Origin", origin)
+			var resp *http.Response
+			var err error
+			for range 50 { // the line is logged just before the port opens
+				if resp, err = http.DefaultClient.Do(req); err == nil {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			resp.Body.Close()
+			if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
+				t.Errorf("%s got Access-Control-Allow-Origin %q, want %q", origin, got, want)
+			}
+		}
+	}, "EZLLM_CORS_ORIGINS=https://app.example.com")
 }

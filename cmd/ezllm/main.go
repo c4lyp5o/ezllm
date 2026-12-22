@@ -226,6 +226,10 @@ func run() error {
 		return fmt.Errorf("trusted proxies: %w", err)
 	}
 	server.LogTrustedProxies(log, trustedSetting)
+	corsOrigins, err := server.ParseCORSOrigins(os.Getenv("EZLLM_CORS_ORIGINS"))
+	if err != nil {
+		return err
+	}
 
 	// ── wiring ──
 	client := upstreamClient(cfg)
@@ -345,7 +349,7 @@ func run() error {
 		Registry: registry, Log: log, Rules: ruleEngine,
 		MaxBodyMiB:    cfg.MaxBodyMiB,
 		RequestLimits: server.RequestLimits{GlobalInflight: cfg.RequestLimits.GlobalInflight, PerClientInflight: cfg.RequestLimits.PerClientInflight, BodyMemoryMiB: cfg.RequestLimits.BodyMemoryMiB},
-		CORSOrigins:   nil,
+		CORSOrigins:   corsOrigins,
 		UsageTZ:       usageTZ,
 		// Compression policy (addendum #5): absolute floor + CPU cap.
 		CompressionMinAbs: cfg.Compression.MinAbsoluteTokens,

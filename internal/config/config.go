@@ -357,10 +357,11 @@ func (c *Config) Validate() error {
 	}
 
 	// --- retry policy ---
-	if c.Retry.Retries <= 0 {
+	// An explicit 0 means no retries (docs/API.md); only an absent key is 3.
+	if c.Retry.Retries == 0 && !c.Explicit["retry.retries"] {
 		c.Retry.Retries = 3
-	} else if c.Retry.Retries > 9 {
-		errs = append(errs, "retry.retries: must be between 1 and 9")
+	} else if c.Retry.Retries < 0 || c.Retry.Retries > 9 {
+		errs = append(errs, "retry.retries: must be between 0 (no retries) and 9")
 	}
 	// request-wide attempt budget: 0 = unlimited, max 64 (default 8, seeded
 	// before decode so an absent key keeps it while an explicit 0 overrides).

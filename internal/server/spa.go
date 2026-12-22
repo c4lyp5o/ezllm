@@ -43,9 +43,8 @@ func (s *Server) spa(w http.ResponseWriter, r *http.Request) {
 	if p == "" || p == "." {
 		p = "index.html"
 	}
-	if p == "admin" || strings.HasPrefix(p, "admin/") ||
-		strings.HasPrefix(p, "v1/") || p == "healthz" {
-		writeErr(w, http.StatusNotFound, "not_found", "no such endpoint")
+	if isAPIPath(p) {
+		noSuchEndpoint(w, r)
 		return
 	}
 
@@ -92,6 +91,27 @@ func (s *Server) spa(w http.ResponseWriter, r *http.Request) {
 		r2.URL.Path = "/" + p
 	}
 	http.FileServer(http.FS(s.web)).ServeHTTP(w, r2)
+}
+
+// apiPrefixes are the paths that belong to an API, never to the dashboard.
+var apiPrefixes = []string{"v1/", "v1beta/", "api/", "admin/"}
+
+func isAPIPath(p string) bool {
+	if p == "healthz" || p == "metrics" {
+		return true
+	}
+	for _, prefix := range apiPrefixes {
+		if strings.HasPrefix(p+"/", prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// noSuchEndpoint answers an API path ezllm does not serve. logRequestPath
+// masks the key a VS Code alias path carries.
+func noSuchEndpoint(w http.ResponseWriter, r *http.Request) {
+	writeErr(w, http.StatusNotFound, "not_found", "no such endpoint: "+r.Method+" "+logRequestPath(r))
 }
 
 // inlineScriptRe matches inline <script> blocks (no src): index.html carries

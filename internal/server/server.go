@@ -463,6 +463,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /admin/export", s.admin(s.handleExport))
 	s.mux.HandleFunc("POST /admin/import", s.admin(s.handleImport))
 
+	// A write to an API path ezllm does not have. Without these the mux answers
+	// a bare-text 405, since only the dashboard's "GET /" matches the path.
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, prefix := range apiPrefixes {
+			s.mux.HandleFunc(method+" /"+prefix, noSuchEndpoint)
+		}
+	}
+
 	// Catch-all: the dashboard. Registered last, but Go's mux resolves by
 	// specificity, so every route above wins over this — the SPA and the API
 	// share the origin the unlock gate promises.
@@ -516,7 +524,14 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Add("Vary", "Origin")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", corsPreflightHeaders)
+			// The headers asked for, whatever they are: SDKs send their own
+			// (x-stainless-*), and one the answer leaves out blocks the call.
+			allow := corsPreflightHeaders
+			if asked := r.Header.Get("Access-Control-Request-Headers"); asked != "" {
+				allow = asked
+				h.Add("Vary", "Access-Control-Request-Headers")
+			}
+			h.Set("Access-Control-Allow-Headers", allow)
 			h.Set("Access-Control-Expose-Headers", corsExposedHeaders)
 			h.Set("Access-Control-Max-Age", "600")
 		}
@@ -1394,6 +1409,16 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 // and reports false; on success it returns r carrying the client's identity.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, token string) (*http.Request, bool) {
 	name, roles, err := s.auth.ClientByToken(r.Context(), token)
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrTokenExpired) {
+		// The store could not answer, which says nothing about the key. A 401
+		// here made clients drop a good key or ask their user to sign in.
+		if r.Context().Err() == nil {
+			s.log.Warn("key check failed", "path", logRequestPath(r), "err", err)
+		}
+		w.Header().Set("Retry-After", "1")
+		writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "could not check the API key; retry shortly")
+		return r, false
+	}
 	if err != nil || name == "" {
 		why := "invalid token"
 		if errors.Is(err, store.ErrTokenExpired) {
@@ -1520,7 +1545,15 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
 				s.log.Error("panic", "panic_type", fmt.Sprintf("%T", rec), "path", logRequestPath(r), "stack", string(debug.Stack()))
+				// Once an answer has started, a clean end would pass the cut-off
+				// part as the whole: break the connection instead.
+				if sw, ok := w.(*statusWriter); ok && sw.status != 0 {
+					panic(http.ErrAbortHandler)
+				}
 				writeErr(w, http.StatusInternalServerError, "server_error", "internal error")
 			}
 		}()
@@ -1567,27 +1600,30 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w}
 		info := &reqInfo{}
 		start := time.Now()
+		// Deferred, so an answer broken off by a panic still gets its line.
+		defer func() {
+			status := sw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			// Attribution only — never a token, key, or Authorization value.
+			attrs := []any{
+				"method", r.Method, "path", logRequestPath(r), "status", status,
+				"ms", time.Since(start).Milliseconds(), "bytes", sw.bytes,
+				"client", info.client, "account", info.account,
+				"model", info.model, "surface", info.surface,
+			}
+			// Only when they exist: the common line keeps its exact shape, and a
+			// direct request pays nothing for a field it cannot use.
+			if info.alias != "" {
+				attrs = append(attrs, "alias", info.alias)
+			}
+			if info.trail != "" {
+				attrs = append(attrs, "trail", info.trail)
+			}
+			s.log.Info("request", attrs...)
+		}()
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), reqInfoKey, info)))
-		status := sw.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		// Attribution only — never a token, key, or Authorization value.
-		attrs := []any{
-			"method", r.Method, "path", logRequestPath(r), "status", status,
-			"ms", time.Since(start).Milliseconds(), "bytes", sw.bytes,
-			"client", info.client, "account", info.account,
-			"model", info.model, "surface", info.surface,
-		}
-		// Only when they exist: the common line keeps its exact shape, and a
-		// direct request pays nothing for a field it cannot use.
-		if info.alias != "" {
-			attrs = append(attrs, "alias", info.alias)
-		}
-		if info.trail != "" {
-			attrs = append(attrs, "trail", info.trail)
-		}
-		s.log.Info("request", attrs...)
 	})
 }
 

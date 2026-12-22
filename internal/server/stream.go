@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/c4lyp5o/ezllm/internal/store"
@@ -58,7 +62,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2) live batches + heartbeat.
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(streamHeartbeat)
 	defer heartbeat.Stop()
 
 	ctx := r.Context()
@@ -67,6 +71,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-heartbeat.C:
+			// The gate ran once, when the stream opened. Signing out, revoking
+			// the session or its expiry must end the stream too.
+			if !s.adminStillAllowed(ctx, dashboardCredential(r)) {
+				return
+			}
 			if _, err := fmt.Fprintf(w, ": ping\n\n"); err != nil {
 				return
 			}
@@ -87,6 +96,23 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// streamHeartbeat is the live feed's ping and credential re-check interval. A
+// var so tests can shorten it.
+var streamHeartbeat = 15 * time.Second
+
+// adminStillAllowed reports whether token still opens the admin surface. A
+// store that cannot answer changes nothing.
+func (s *Server) adminStillAllowed(ctx context.Context, token string) bool {
+	if s.db.DashboardSession(ctx, token) {
+		return true
+	}
+	_, roles, err := s.auth.ClientByToken(ctx, token)
+	if err != nil {
+		return !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrTokenExpired)
+	}
+	return slices.ContainsFunc(roles, func(r string) bool { return strings.TrimSpace(r) == "admin" })
 }
 
 // writeSSE emits one `event: <name>` frame and flushes it immediately — a

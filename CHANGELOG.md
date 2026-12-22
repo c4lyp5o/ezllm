@@ -24,6 +24,14 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   and neither does a `config.yaml` provider that hangs. `config.yaml` adds providers that
   are missing and no longer overwrites dashboard edits. A lost master key file is named
   instead of replaced, and `ezllm token create` refuses a folder without a database.
+  `retry.retries: 0` turns retries off, as documented; it used to mean 3.
+- **`EZLLM_CORS_ORIGINS` works.** The dashboard said to set it, but nothing read it, so any
+  website could call `/v1`. A browser SDK's own headers no longer block its calls.
+- **Clearer refusals.** A database that cannot answer is a `503`, not an invalid key, and an
+  endpoint ezllm does not have is a JSON `404` that names it. An answer broken off by an
+  internal error no longer looks complete.
+- **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and
+  the live feed ends when its session is revoked or expires.
 
 ## v2.6.1 — Bridge login check and ledger fixes
 

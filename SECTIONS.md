@@ -325,7 +325,7 @@ embedded in the binary.
   | Services | `Services.tsx` | `verify-services-qol` |
   | Neighbourhood | `Neighbourhood.tsx` | `verify-neighbourhood`, `verify-neighbourhood-qol`, `verify-railway` |
   | Settings | `Settings.tsx` | `verify-settings`, `verify-settings-qol`, `verify-push-channels`, `verify-update` |
-  | Whole app | `App.tsx` | `verify-frontend-p1`…`p3`, `verify-plain-words`, `verify-more`, `verify-theme` |
+  | Whole app | `App.tsx` | `verify-frontend-p1`…`p3`, `verify-plain-words`, `verify-more`, `verify-theme`, `verify-review-fixes` |
 
 - **Check:** `cd web && npm run build`, then `node tests/verify-<name>.mjs` for
   the page you touched. CI runs the full list (`.github/workflows/test.yml`).

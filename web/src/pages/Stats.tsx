@@ -224,6 +224,15 @@ export default function Stats() {
     });
   }, [ranked, sort]);
   const sortBy = (col: SortCol) => setSort((cur) => (cur?.col === col ? { col, dir: cur.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: col === 'k' ? 'asc' : 'desc' }));
+  // Parts that do not overlap: reasoning is inside tokens out, so out is split
+  // into what the model showed and what it thought.
+  const composition = !totals ? [] : [
+    { key: 'tin', label: 'tokens in', value: totals.tin, color: VIZ.in },
+    { key: 'cread', label: 'cached read', value: totals.cread, color: VIZ.cached },
+    { key: 'cwrite', label: 'cached write', value: totals.cwrite, color: VIZ.budget },
+    { key: 'tout', label: 'visible output', value: Math.max(0, totals.tout - totals.reasoning), color: VIZ.out },
+    { key: 'reasoning', label: 'reasoning', value: totals.reasoning, color: VIZ.reasoning },
+  ];
   const linkField = REQUEST_FILTER[split];
   // '(none)' and '(direct)' are placeholders for an empty column, not values a
   // filter can match.
@@ -281,7 +290,7 @@ export default function Stats() {
             <StatCard label="Tokens in" value={formatTokens(totals.tin)} sub="not served from cache" delta={cmp(totals.tin, prior?.tin)} />
           </StaggerItem>
           <StaggerItem>
-            <StatCard label="Tokens out" value={formatTokens(totals.tout)} sub={`${pct(totals.tout, totals.tin + totals.tout)} of volume`} delta={cmp(totals.tout, prior?.tout)} />
+            <StatCard label="Tokens out" value={formatTokens(totals.tout)} sub={`${pct(totals.tout, totals.tin + totals.cread + totals.cwrite + totals.tout)} of volume`} delta={cmp(totals.tout, prior?.tout)} />
           </StaggerItem>
           {/* Share of ALL prompt tokens (in + cache reads + cache writes); the
               old sub divided by tokens in alone and printed "3033%". */}
@@ -328,26 +337,16 @@ export default function Stats() {
               <div className="mt-5">
                 <SectionLabel>Token composition</SectionLabel>
                 <div className="mt-2.5">
-                  <CompositionBar parts={[
-                    { key: 'tin', label: 'tokens in', value: totals.tin, color: VIZ.in },
-                    { key: 'tout', label: 'tokens out', value: totals.tout, color: VIZ.out },
-                    { key: 'cread', label: 'cached read', value: totals.cread, color: VIZ.cached },
-                    { key: 'reasoning', label: 'reasoning', value: totals.reasoning, color: VIZ.reasoning },
-                  ]} height={12} />
+                  <CompositionBar parts={composition} height={12} />
                 </div>
                 <ul className="mt-3 space-y-1.5">
-                  {[
-                    { key: 'tin', label: 'tokens in', value: totals.tin, color: VIZ.in },
-                    { key: 'tout', label: 'tokens out', value: totals.tout, color: VIZ.out },
-                    { key: 'cread', label: 'cached read', value: totals.cread, color: VIZ.cached },
-                    { key: 'reasoning', label: 'reasoning', value: totals.reasoning, color: VIZ.reasoning },
-                  ].map((p) => (
+                  {composition.map((p) => (
                     <li key={p.key} className="flex items-center gap-2 text-[13px]">
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} />
                       <span className="text-dim">{p.label}</span>
                       <span className="tnum ml-auto font-mono text-ink">{formatTokens(p.value)}</span>
                       <span className="tnum w-12 text-right font-mono text-mute">
-                        {pct(p.value, totals.tin + totals.tout + totals.cread + totals.reasoning)}
+                        {pct(p.value, composition.reduce((a, x) => a + x.value, 0))}
                       </span>
                     </li>
                   ))}

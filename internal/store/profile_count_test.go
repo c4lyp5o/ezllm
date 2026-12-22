@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +41,31 @@ func TestHasCompressionProfilesFollowsWrites(t *testing.T) {
 	}
 	if db.HasCompressionProfiles(ctx) {
 		t.Fatal("after the delete, no profile exists")
+	}
+}
+
+// A profile an app key uses is kept too, and the refusal says why.
+func TestDeleteKeepsAProfileAnAppKeyUses(t *testing.T) {
+	db := openTest(t)
+	ctx := context.Background()
+	id, err := db.UpsertCompressionProfile(ctx, CompressionProfile{Name: "trim", Enabled: true, Stages: json.RawMessage(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, err := db.UpsertToken(ctx, TokenInput{Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetTokenCompressionProfile(ctx, key, &id); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteCompressionProfile(ctx, id); err == nil || !strings.Contains(err.Error(), "app key") {
+		t.Fatalf("delete = %v, want a refusal that names the app key", err)
+	}
+	if err := db.SetTokenCompressionProfile(ctx, key, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteCompressionProfile(ctx, id); err != nil {
+		t.Fatalf("delete after detaching: %v", err)
 	}
 }

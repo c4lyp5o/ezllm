@@ -58,6 +58,15 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   longer holds its slot, for good on the Claude bridge.
 - **Bridge CLIs see less of your server.** The start checks for Claude and Copilot no longer
   get `EZLLM_MASTER_KEY` or provider keys, and Copilot runs in its own empty folder, not `/tmp`.
+- **The dashboard says what happened.** A refused change shows the server's reason and keeps
+  it on screen, and a chat reply that ends without text says so. Copy buttons in Chat and
+  Combos work on a plain `http://` address.
+- **The dashboard saves what it shows.** A cookie or key pasted for one provider type is no
+  longer saved with another, a request budget shows its real window, and dates are your own
+  day. A compression profile an app key uses is shown as used, and deleting it says why
+  it can't.
+- **Stats counts thinking once.** The token breakdown added reasoning on top of the output it
+  is part of, and left out cache writes.
 - **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and
   the live feed ends when its session is revoked or expires.
 

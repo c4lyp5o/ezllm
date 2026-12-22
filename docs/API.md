@@ -920,6 +920,7 @@ table; any other value is a 400). Every engine applies to all three request shap
   tool output (a `role:"tool"` message, a user message of only `tool_result` blocks, or a
   `function_call_output` item) on its first send; it is then frozen like any shipped message. A
   last message with any prose stays exempt. `keep` leaves the newest tool result whole.
+- `DELETE` answers `422` while a combo or an app key uses the profile.
 - Selection: per-request `x-ezllm-compression` header → the calling key's
   `compression_profile_id` (applies on direct `namespace/model` routes too) → the combo's
   `compression_profile_id` → off. Fail-open: an engine error passes the original request through untouched.

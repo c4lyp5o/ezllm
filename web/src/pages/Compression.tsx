@@ -14,6 +14,7 @@ import {
   btn, cx, formatTokens, inputCls, labelCls, nfmt,
 } from '../components/ui';
 import { useRange } from '../utils/preferences';
+import { listTokens, type TokenInfo } from '../utils/tokens';
 import { deltaNote, MAX_SPAN_H } from '../utils/lib';
 import {
   ENGINE_IDS, ENGINE_INFO, PRESETS, copyName, draftFromPreset, freshDraft, fromProfile, hasErrors, newStage, pipelineAdvice,
@@ -371,6 +372,7 @@ type By = 'provider' | 'combo';
 export default function Compression() {
   const [profiles, setProfiles] = useState<CompressionProfile[] | null>(null);
   const [combos, setCombos] = useState<Combo[]>([]);
+  const [keys, setKeys] = useState<TokenInfo[]>([]);
   const [editor, setEditor] = useState<EditorTarget>(CLOSED);
   const [trying, setTrying] = useState<CompressionProfile | null>(null);
   const [pendingDelete, setPendingDelete] = useState<CompressionProfile | null>(null);
@@ -397,6 +399,7 @@ export default function Compression() {
   const reload = useCallback(() => {
     compressionProfiles().then((p) => { setProfiles(p); }).catch((e) => setErr({ text: errText(e) }));
     get<Combo[]>('/admin/combos').then(setCombos).catch(() => setCombos([]));
+    listTokens().then(setKeys).catch(() => setKeys([]));
   }, []);
   useEffect(() => { reload(); }, [reload]);
 
@@ -440,6 +443,9 @@ export default function Compression() {
     return m;
   }, [combos]);
 
+  // An app key can have a profile of its own (Connect, Policy).
+  const keysOf = (id: number) => keys.filter((k) => k.compression_profile_id === id);
+
   const toggleEnabled = async (p: CompressionProfile, enabled: boolean) => {
     setBusyID(p.id); setErr(null); setNotice('');
     setProfiles((prev) => prev?.map((x) => (x.id === p.id ? { ...x, enabled } : x)) ?? prev);
@@ -452,6 +458,8 @@ export default function Compression() {
     const users = attached.get(p.id) ?? [];
     // The server refuses a profile a combo still uses, so say so up front.
     if (users.length > 0) { setErr({ text: `${p.name} is still used by`, combos: users }); return; }
+    const byKey = keysOf(p.id);
+    if (byKey.length > 0) { setErr({ text: `${p.name} is still used by the app key${byKey.length === 1 ? '' : 's'} ${byKey.map((k) => k.name).join(', ')}. Change it on Connect, under Policy, first.` }); return; }
     setErr(null); setPendingDelete(p);
   };
   const remove = async (p: CompressionProfile) => {
@@ -477,7 +485,7 @@ export default function Compression() {
 
   const total = profiles?.length ?? 0;
   const enabledN = (profiles ?? []).filter((p) => p.enabled).length;
-  const unattachedN = (profiles ?? []).filter((p) => !(attached.get(p.id)?.length)).length;
+  const unattachedN = (profiles ?? []).filter((p) => !attached.get(p.id)?.length && keysOf(p.id).length === 0).length;
   const openNew = () => setEditor({ open: true, editing: null, template: null });
 
   // With no profiles the introduction says everything; header and savings wait.
@@ -493,7 +501,7 @@ export default function Compression() {
             {profiles === null ? 'Loading profiles…' : total === 0 ? 'Make requests shorter before they go to the provider, without changing their meaning.' : (
               <>
                 <span className="text-ink">{nfmt(total)}</span> profile{total === 1 ? '' : 's'} · {nfmt(enabledN)} enabled
-                {unattachedN > 0 && <> · <span className="text-warn">{nfmt(unattachedN)} not used by any combo</span></>}
+                {unattachedN > 0 && <> · <span className="text-warn">{nfmt(unattachedN)} not used by any combo or app key</span></>}
               </>
             )}
           </p>
@@ -531,6 +539,7 @@ export default function Compression() {
         <Stagger className="space-y-3">
           {profiles.map((p) => {
             const users = attached.get(p.id) ?? [];
+            const byKey = keysOf(p.id);
             return (
               <StaggerItem key={p.id}>
                 <article className="rounded-xl border border-line bg-surface px-5 py-4">
@@ -563,11 +572,12 @@ export default function Compression() {
                   </div>
                   <p className="mt-2 text-[12px] leading-snug text-mute">{settingsWords(p)}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
-                    {users.length === 0
-                      ? <span className="text-warn">No combo uses this yet, so it does nothing for now. A request can still ask for it with the header.</span>
+                    {users.length + byKey.length === 0
+                      ? <span className="text-warn">No combo uses this yet, and no app key does, so it does nothing for now. A request can still ask for it with the header.</span>
                       : <>
                         <span className="text-mute">Used by</span>
                         {users.map((c) => <Link key={c.id} to={`/combos?edit=${c.id}`} className="rounded-md border border-line px-2 py-0.5 font-mono text-dim hover:border-line-strong hover:text-ink">{c.name}</Link>)}
+                        {byKey.map((k) => <Link key={`key-${k.id}`} to={`/connect?policy=${k.id}`} className="rounded-md border border-line px-2 py-0.5 text-dim hover:border-line-strong hover:text-ink">app key <span className="font-mono">{k.name}</span></Link>)}
                       </>}
                   </div>
                   {p.notes && <p className="mt-2 text-[13px] text-dim">{p.notes}</p>}
@@ -702,7 +712,7 @@ export default function Compression() {
       <ConfirmModal
         open={pendingDelete != null}
         title={pendingDelete ? `Delete compression profile “${pendingDelete.name}”?` : 'Delete profile?'}
-        body="No combo uses it. Requests that ask for it in the x-ezllm-compression header won't be compressed anymore."
+        body="No combo uses it, and no app key does. Requests that ask for it in the x-ezllm-compression header won't be compressed anymore."
         busy={deleting}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => { if (pendingDelete) void remove(pendingDelete); }} />

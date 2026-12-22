@@ -12,8 +12,8 @@ const dir = await mkdtemp(join(tmpdir(), 'ezllm-logic-'));
 try {
   const entry = join(dir, 'entry.ts');
   await writeFile(entry, `
-    export { safeHref, fmtMoney } from ${JSON.stringify(join(src, 'utils/lib.ts'))};
-    export { globMatch, keyState } from ${JSON.stringify(join(src, 'utils/connect.ts'))};
+    export { safeHref, fmtMoney, fmtDuration, localDay } from ${JSON.stringify(join(src, 'utils/lib.ts'))};
+    export { globMatch, keyState, expiryDay } from ${JSON.stringify(join(src, 'utils/connect.ts'))};
     export { buildBuildings, niceCeil, scaleCeiling, rulerTicks, share, floorsOf, windowMix, planRows, placeSigns, signLine, MAX_FLOORS } from ${JSON.stringify(join(src, 'utils/city.ts'))};
     export { looksBinary, fenceFor } from ${JSON.stringify(join(src, 'utils/chatlog.ts'))};
     export { effectiveText, settingError } from ${JSON.stringify(join(src, 'utils/settings.ts'))};
@@ -209,6 +209,17 @@ try {
   assert.equal(m.plainReason('shopping hopper'), 'shopping hopper');
   assert.equal(m.plainReason(undefined), '');
   assert.equal(m.apiLabel('chat'), 'Chat Completions');
+
+  // Durations round once; days are this browser's, not the UTC ones.
+  assert.equal(m.fmtDuration(119_600), '2m0s');
+  assert.equal(m.fmtDuration(59_970), '1m0s');
+  assert.equal(m.fmtDuration(59_900), '59.9s');
+  assert.equal(m.fmtDuration(61_000), '1m1s');
+  process.env.TZ = 'America/New_York';
+  assert.equal(m.localDay(new Date('2026-12-23T01:00:00Z')), '2026-12-22');
+  assert.equal(m.expiryDay({ expires_at: '2027-01-01T04:59:59Z' }), '2026-12-31', 'the end of December 31 in New York');
+  assert.equal(m.expiryDay({ expires_at: '' }), '');
+  delete process.env.TZ;
 
   // An extra is in use only when it would change a request or serve one.
   const none = { profiles: [], combos: [], tokens: [], rules: [], services: [] };

@@ -11,7 +11,7 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import { ADVANCED_KEY, Advanced, Chip, ConfirmModal, Modal, SecretInput, SectionLabel, Segmented, Skeleton, SkeletonCards, Spinner, Toggle, btn, cx, inputCls, labelCls, relTime, untilTime, Mono } from '../components/ui';
 import { Collapse, Stagger, StaggerItem } from '../components/motion';
-import { bridgeUpdateText, fmtMoney, nfmt, UPDATE_TONE } from '../utils/lib';
+import { bridgeUpdateText, fmtMoney, localDay, nfmt, UPDATE_TONE } from '../utils/lib';
 import { accountIssues, type Issue } from '../utils/health';
 import { type Cooldown, useCooldowns } from '../utils/cooldowns';
 import { ParkedPill } from '../components/Parked';
@@ -636,6 +636,8 @@ function AddProviderModal({ open, onClose, onDone }: { open: boolean; onClose: (
   const bridgeID = PROVIDER_PRESETS[d.preset]?.bridge;
   const bridge = bridgeID ? bridges?.find((b) => b.id === bridgeID) ?? null : null;
 
+  const extra = extraForPreset(d.preset, d.base_url);
+
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((p) => ({ ...p, [k]: v }));
 
   const saveAndValidate = async () => {
@@ -651,15 +653,15 @@ function AddProviderModal({ open, onClose, onDone }: { open: boolean; onClose: (
         ...(preset.usageConvention ? { usage_convention: preset.usageConvention } : {}),
         requires_session_header: preset.sessionHeader ?? d.requiresSessionHeader,
         custom_headers: customHeaders, notes: d.notes.trim(),
-        management_key: d.managementKey.trim(),
+        // Only for a type that shows the field: a cookie pasted for another type
+        // stays in the form, and must not be stored with this provider.
+        management_key: extra ? d.managementKey.trim() : '',
         // No quota_mode / caps here on purpose: quota is always probed, and
         // cap_window + cap_tokens live on Rules (per model, enforced in-flight).
       };
       // One credential source: a pasted key, or a running bridge (the server
       // supplies its secret — no credential rides in this body).
-      const credential = d.apiKey.trim()
-        ? { api_key: d.apiKey.trim() }
-        : { bridge: bridgeID ?? '' };
+      const credential = bridgeID ? { bridge: bridgeID } : { api_key: d.apiKey.trim() };
       const response = await addProviderWithKey(payload,
         { label: d.keyLabel.trim() || 'primary', ...credential, skip_inference: d.skipInference },
         (step) => setLiveSteps((prev) => [...(prev ?? []), step]));
@@ -680,15 +682,15 @@ function AddProviderModal({ open, onClose, onDone }: { open: boolean; onClose: (
   useEffect(() => {
     if (busy || err) validationRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [busy, err]);
-  const extra = extraForPreset(d.preset, d.base_url);
   const isCompat = ['openai-compatible', 'anthropic-compatible', 'gemini-openai'].includes(PROVIDER_PRESETS[d.preset]?.kind ?? '');
   const isAnthropicKind = PROVIDER_PRESETS[d.preset]?.kind === 'anthropic-compatible';
   const presetAccountID = PROVIDER_PRESETS[d.preset]?.accountURL;
   const valid = d.name.trim().length > 0
     && /^[a-z0-9][a-z0-9._-]{0,62}$/.test(d.namespace.trim())
     && (!isCompat || /^https?:\/\//i.test(d.base_url.trim()))
+    && (!presetAccountID || d.accountId !== '')
     // A bridge supplies its own key; anything else needs a credential in hand.
-    && (d.apiKey.trim().length > 0 || !!bridge?.enabled);
+    && (bridgeID ? !!bridge?.enabled : d.apiKey.trim().length > 0);
 
   return (
     <Modal open={open} onClose={onClose} wide title="Add provider"
@@ -847,7 +849,10 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
   const [notes, setNotes] = useState(account.notes ?? '');
   const [managementKey, setManagementKey] = useState('');
   const [rateLimit, setRateLimit] = useState(String(account.rate_limit ?? 0));
-  const [rateWindow, setRateWindow] = useState(account.rate_window || '60s');
+  // A window set through the API may be spelled another way (60s): it is listed as
+  // it is, or the field would show the first option and save something else.
+  const savedWindow = account.rate_window || '1m';
+  const [rateWindow, setRateWindow] = useState(savedWindow);
   const [maxContext, setMaxContext] = useState(String(account.max_context_tokens ?? 0));
   const [saving, setSaving] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
@@ -869,7 +874,7 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
   const fieldsDirty = name.trim() !== account.name || kind !== account.kind || baseUrl.trim() !== account.base_url
     || (delayOk && delayN !== (account.probe_delay_ms ?? 400)) || notes.trim() !== (account.notes ?? '')
     || (rateOk && rateN !== (account.rate_limit ?? 0))
-    || (rateN > 0 && rateWindow !== (account.rate_window || '60s'))
+    || (rateN > 0 && rateWindow !== savedWindow)
     || (ctxOk && ctxN !== (account.max_context_tokens ?? 0))
     || managementKey.trim() !== '';
   const busy = saving || keyBusy;
@@ -983,7 +988,7 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
               <label className={labelCls} htmlFor="ea-window">Per window</label>
               <select id="ea-window" className={inputCls} value={rateWindow} disabled={!(rateN > 0)}
                 onChange={(e) => setRateWindow(e.target.value)}>
-                {RATE_WINDOWS.map((w) => <option key={w} value={w}>{w}</option>)}
+                {(RATE_WINDOWS.includes(savedWindow) ? RATE_WINDOWS : [savedWindow, ...RATE_WINDOWS]).map((w) => <option key={w} value={w}>{w}</option>)}
               </select>
             </div>
           </div>
@@ -1049,7 +1054,7 @@ function ModelsDrawer({ id, syncedAt }: { id: number; syncedAt?: string }) {
 
   const loadModels = useCallback(() => {
     get<ModelRow[]>(`/admin/accounts/${id}/models`)
-      .then((m) => setModels(m))
+      .then((m) => { setModels(m); setErr(null); })
       .catch((e) => setErr(e instanceof Error ? e.message : 'failed to load models'));
   }, [id]);
 
@@ -1057,7 +1062,7 @@ function ModelsDrawer({ id, syncedAt }: { id: number; syncedAt?: string }) {
   useEffect(() => {
     let alive = true;
     get<ModelRow[]>(`/admin/accounts/${id}/models`)
-      .then((m) => { if (alive) setModels(m); })
+      .then((m) => { if (alive) { setModels(m); setErr(null); } })
       .catch((e) => { if (alive) setErr(e instanceof Error ? e.message : 'failed to load models'); });
     sweepStatus(id).then((s) => { if (alive) setSweep(s); }).catch(() => undefined);
     return () => { alive = false; };
@@ -1147,7 +1152,8 @@ function ModelsDrawer({ id, syncedAt }: { id: number; syncedAt?: string }) {
       .finally(() => setSweepBusy(false));
   };
 
-  if (err) return <div className="border-t border-line px-5 py-4 text-[13px] text-bad">{err}</div>;
+  // One failed refresh while a test runs must not take the list away.
+  if (err && !models) return <div className="border-t border-line px-5 py-4 text-[13px] text-bad">{err}</div>;
   if (!models) return <div className="border-t border-line px-5 py-4"><Skeleton className="h-3.5 w-40" /><Skeleton className="mt-2 h-3.5 w-56" /></div>;
   if (models.length === 0) return <div className="border-t border-line px-5 py-4 text-[13px] text-mute">No models yet. Click "Sync models".</div>;
 
@@ -1322,6 +1328,7 @@ function ModelsDrawer({ id, syncedAt }: { id: number; syncedAt?: string }) {
             })}
           </tbody>
         </table>
+        {err && <div className="mt-2 text-[12px] text-bad">The list could not refresh: {err}</div>}
         {pinErr && <div className="mt-2 text-[12px] text-bad">{pinErr}</div>}
       </div>
       {pendingForce && (
@@ -1374,7 +1381,7 @@ function PricingModal({ account, onClose }: { account: Account; onClose: () => v
   const [models, setModels] = useState<ModelRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ model: '', effective_from: new Date().toISOString().slice(0, 10), ...EMPTY_RATE });
+  const [form, setForm] = useState({ model: '', effective_from: localDay(), ...EMPTY_RATE });
   const [removing, setRemoving] = useState<Price | null>(null);
 
   const load = useCallback(() => {

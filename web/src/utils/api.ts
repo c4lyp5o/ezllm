@@ -110,6 +110,13 @@ export class AuthError extends Error {
   constructor(status: 401 | 403, msg: string) { super(msg); this.status = status; }
 }
 
+/** A refusal in the server's own words: a proxy that rewrites the address gets
+ *  "cross-origin request refused", which no change of role would fix. */
+export function forbidden(body: unknown): AuthError {
+  const said = (body as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return new AuthError(403, typeof said === 'string' && said ? said : 'this token lacks the admin role');
+}
+
 function parseOpenAIError(body: unknown, status: number): ApiErrorDetail {
   const o = (body ?? {}) as Record<string, any>;
   const e = (o.error ?? {}) as Record<string, any>;
@@ -154,7 +161,7 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
     window.location.reload();
     throw new AuthError(401, 'invalid token');
   }
-  if (res.status === 403) throw new AuthError(403, 'this token lacks the admin role');
+  if (res.status === 403) throw forbidden(parsed);
   if (!res.ok) throw new ApiError(parseOpenAIError(parsed, res.status));
   return parsed as T;
 }
@@ -195,7 +202,7 @@ export async function postKeyTestStream<T>(
   const contentType = res.headers.get('Content-Type') ?? '';
   const ndjson = contentType.includes('x-ndjson');
 
-  if (res.status === 403) throw new AuthError(403, 'this token lacks the admin role');
+  if (res.status === 403) throw forbidden(await res.json().catch(() => undefined));
   if (!res.ok && !ndjson) {
     // Non-streamed failure (auth, 404, …): same parsing as apiFetch.
     const text = await res.text();

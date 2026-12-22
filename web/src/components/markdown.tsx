@@ -5,6 +5,7 @@
 // blank lines separate paragraphs.
 import { Fragment, useState, type ReactNode } from 'react';
 import { safeHref } from '../utils/lib';
+import { copyText } from './ui';
 
 // One alternation, scanned left to right: code wins over emphasis so `**x**`
 // inside backticks stays literal. Kept as a SOURCE string, not a /g RegExp:
@@ -120,11 +121,9 @@ const HEADCLS: Record<number, string> = {
 function CodeCopy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setDone(true);
-      setTimeout(() => setDone(false), 1500);
-    } catch { /* clipboard unavailable: nothing to do */ }
+    if (!(await copyText(text))) return;
+    setDone(true);
+    setTimeout(() => setDone(false), 1500);
   };
   return (
     <button type="button" onClick={() => void copy()} aria-label="Copy code"

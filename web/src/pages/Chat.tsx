@@ -27,7 +27,7 @@ import { fmtDuration, fmtMs, nfmt } from '../utils/lib';
 import { Markdown } from '../components/markdown';
 import { DUR, spring } from '../components/motion';
 import {
-  btn, ConfirmModal, Combobox, cx, EmptyState, inputCls, SectionLabel, Spinner, Toggle,
+  btn, ConfirmModal, Combobox, copyText, cx, EmptyState, inputCls, SectionLabel, Spinner, Toggle,
 } from '../components/ui';
 
 const KEY_MODEL = 'ezllm.chat.model';
@@ -37,6 +37,8 @@ const KEY_PARAMS = 'ezllm.chat.params';
 const DEFAULT_SYSTEM_PROMPT =
   'You are a helpful assistant. Answer directly and concisely. If a task is ' +
   'ambiguous, ask one clarifying question instead of guessing.';
+
+const EMPTY_ANSWER = 'The model finished without writing an answer. If you set Max tokens, raise it: thinking uses it up too.';
 
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
 const MAX_ATTACH_BYTES = 16 * 1024 * 1024;
@@ -288,7 +290,7 @@ function CopyInline({ text, className }: { text: string; className: string }) {
   const [done, setDone] = useState(false);
   return (
     <button type="button" className={className} onClick={() => {
-      void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => undefined);
+      void copyText(text).then((ok) => { if (ok) { setDone(true); setTimeout(() => setDone(false), 1500); } });
     }}>{done ? 'Copied' : 'Copy'}</button>
   );
 }
@@ -548,6 +550,9 @@ export default function Chat() {
           chars += delta.length;
           patchTurn(target.id, assistant.id, (t) => (typeof t.content === 'string' ? { ...t, content: t.content + delta } : t));
         }, controller.signal, { params: values, session });
+        // A finished stream with no text (a reply cut off while still thinking)
+        // would otherwise vanish: no answer, no error, no reason.
+        if (chars === 0) { outcome = 'error'; message = EMPTY_ANSWER; }
       } catch (e) {
         if (leaving.current) return;
         if (controller.signal.aborted) outcome = 'stopped';
@@ -690,7 +695,7 @@ export default function Chat() {
             <summary className={cx(headBtn, 'cursor-pointer list-none', !hasMessages && 'pointer-events-none opacity-45')}>Export ▾</summary>
             <div className="absolute right-0 z-20 mt-1 w-56 rounded-lg border border-line-strong bg-surface p-1 shadow-xl shadow-black/50">
               {[
-                { label: 'Copy as Markdown', run: () => void navigator.clipboard.writeText(toMarkdown(system, exportCols())).catch(() => undefined) },
+                { label: 'Copy as Markdown', run: () => void copyText(toMarkdown(system, exportCols())) },
                 { label: 'Download Markdown', run: () => download(`chat-${stamp()}.md`, 'text/markdown', toMarkdown(system, exportCols())) },
                 { label: 'Download JSON', run: () => download(`chat-${stamp()}.json`, 'application/json', toJSON(system, exportCols())) },
               ].map((o) => (

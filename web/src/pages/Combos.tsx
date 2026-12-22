@@ -9,7 +9,7 @@ import {
 } from '../utils/api';
 import {
   Advanced, CAUSE_TONES, Chip, Combobox, ConfirmModal, EmptyState, Modal, Mono, Segmented, SectionLabel, SkeletonCards, Spinner, Toggle,
-  btn, cx, inputCls, labelCls, relTime,
+  btn, copyText, cx, inputCls, labelCls, relTime,
 } from '../components/ui';
 import { Collapse, ReorderItem, Stagger, StaggerItem } from '../components/motion';
 import { useRange } from '../utils/preferences';
@@ -743,7 +743,7 @@ function CopyName({ name }: { name: string }) {
     <button type="button" title="Copy the model name clients use" aria-label={`Copy name ${name}`}
       className="group flex items-center gap-1.5 text-[14px] font-semibold hover:text-accent"
       onClick={() => {
-        void navigator.clipboard?.writeText(name).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => {});
+        void copyText(name).then((ok) => { if (ok) { setDone(true); setTimeout(() => setDone(false), 1500); } });
       }}>
       {name}
       <span className={cx('text-[11px] font-normal', done ? 'text-ok' : 'text-transparent group-hover:text-mute group-focus-visible:text-mute')}>{done ? 'Copied' : 'Copy'}</span>
@@ -926,13 +926,14 @@ export default function Combos() {
   const [params, setParams] = useSearchParams();
 
   const load = useCallback(() => {
-    get<Combo[]>('/admin/combos').then((c) => { setCombos(c); setErr(null); }).catch((e) => setErr(e instanceof Error ? e.message : 'failed to load'));
+    const combosLoaded = get<Combo[]>('/admin/combos').then((c) => { setCombos(c); setErr(null); }).catch((e) => setErr(e instanceof Error ? e.message : 'failed to load'));
     get<Account[]>('/admin/accounts').then(setAccounts).catch(() => { /* non-fatal */ });
     get<{ id: number; name: string }[]>('/admin/compression-profiles')
       .then((p) => setProfiles(p.map((x) => ({ id: x.id, name: String((x as { name?: unknown }).name ?? x.id) }))))
       .catch(() => setProfiles([]));
+    return combosLoaded;
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   // Traffic per combo (the ledger alias), refreshed with the range and every
   // half minute; the live block cursors on a faster beat, only when a block
@@ -993,9 +994,12 @@ export default function Combos() {
   const setEnabled = async (c: Combo, next: boolean) => {
     setErr(null); setBusyID(c.id);
     setCombos((prev) => prev?.map((x) => (x.id === c.id ? { ...x, enabled: next } : x)) ?? prev);
+    let failed = '';
     try { await patch<Combo>(`/admin/combos/${c.id}`, { enabled: next }); }
-    catch (e) { setErr(errText(e)); }
-    finally { setBusyID(null); load(); }
+    catch (e) { failed = errText(e); }
+    setBusyID(null);
+    await load();
+    if (failed) setErr(failed); // after the reload, which clears the message
   };
 
   const recordTest = useCallback((c: Combo, hops: TestHop[], whole: boolean) => {

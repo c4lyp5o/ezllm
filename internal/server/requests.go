@@ -14,7 +14,9 @@ package server
 // sort (ts_desc default | tin_desc | tout_desc), account / model (exact match
 // on the ledger's denormalized names — the dashboard's click-through),
 // session (exact match on the X-Ezllm-Session grouping key — how the Chat
-// page finds the ledger row of the request it just sent).
+// page finds the ledger row of the request it just sent), id (one request, by
+// ezllm's call id or a provider's request id; without from/to it looks through
+// the widest window instead of the last 24h).
 
 import (
 	"fmt"
@@ -77,7 +79,12 @@ func (s *Server) handleRequests(w http.ResponseWriter, r *http.Request) {
 	// written asynchronously — a strict `ts < now` would drop the freshest).
 	// The span is capped by parseWindow so one request cannot force a
 	// full-table aggregate.
-	from, to, ok := parseWindow(w, r, 24*time.Hour)
+	id := q.Get("id")
+	span := 24 * time.Hour
+	if id != "" {
+		span = maxWindowSpan - time.Minute // the default end adds a minute
+	}
+	from, to, ok := parseWindow(w, r, span)
 	if !ok {
 		return
 	}
@@ -137,6 +144,18 @@ func (s *Server) handleRequests(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	switch {
+	case id == "":
+	case isCallID(id):
+		// The index is partial: SQLite uses it only when the query repeats its condition.
+		where += " AND call_id = ? AND call_id != ''"
+		args = append(args, id)
+	default:
+		// failed_request_ids reads "ns/model 503 req-1; ns/model 429 req-2".
+		where += " AND (upstream_request_id = ? OR instr(failed_request_ids || ';', ' ' || ? || ';') > 0)"
+		args = append(args, id, id)
+	}
+
 	// Summary first: over the WHOLE matching set, so the numbers answer
 	// "how much lives behind this filter" regardless of the page size.
 	// The four compression columns are what the Compression page's savings
@@ -192,7 +211,7 @@ FROM calls`+where, sargs...)
 			"min_tin": bounds["min_tin"], "max_tin": bounds["max_tin"],
 			"min_tout": bounds["min_tout"], "max_tout": bounds["max_tout"],
 			"limit": limit, "sort": sortKey,
-			"account": q.Get("account"), "model": q.Get("model"), "alias": q.Get("alias"), "client": q.Get("client"), "session": q.Get("session"),
+			"account": q.Get("account"), "model": q.Get("model"), "alias": q.Get("alias"), "client": q.Get("client"), "session": q.Get("session"), "id": id,
 			"hide_empty": hideEmpty,
 		},
 	})

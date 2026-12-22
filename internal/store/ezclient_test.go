@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/c4lyp5o/ezllm/internal/provider"
@@ -58,6 +59,36 @@ func TestMigrateV40ToV41AddsCallIDAndApp(t *testing.T) {
 	}
 	if app != "ezharness/1.0" {
 		t.Fatalf("app = %q", app)
+	}
+}
+
+// Looking up one call goes through its index, not every row of the client.
+func TestClientCallRowsUseTheIndex(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, Options{Path: filepath.Join(t.TempDir(), "t.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rs, err := db.r.QueryContext(ctx, "EXPLAIN QUERY PLAN "+clientCallQuery, "c_x", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	var plan strings.Builder
+	for rs.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rs.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(detail + "\n")
+	}
+	if err := rs.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.String(), "idx_calls_call_id") {
+		t.Fatalf("the call id index is not used:\n%s", plan.String())
 	}
 }
 

@@ -2,6 +2,15 @@
 
 Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by release; full history via `git log`.
 
+## v2.8.0 — Find a request by its id
+
+- **Requests has a search by id.** Paste ezllm's call id (`c_…`), or the whole error text
+  that contains it, or a provider's request id. It finds the request whatever the range,
+  failed attempts included, and opens it. The link to a search can be shared:
+  `/requests?id=…`. `GET /admin/requests` takes the same `id`.
+- **Reading one request's cost uses its index.** `GET /v1/ezllm/calls/{id}` read every
+  request of the key, because SQLite skipped the index made for it.
+
 ## v2.7.0 — Apps that know ezllm
 
 - **Apps can find and use ezllm.** `GET /v1/ezllm` answers a handshake, and

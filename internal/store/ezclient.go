@@ -98,13 +98,17 @@ SELECT c.id, c.ts, c.call_id, c.status, c.account, COALESCE(c.account_id, 0),
          ORDER BY p.effective_from DESC LIMIT 1)
 FROM calls c`
 
+// clientCallQuery repeats the condition of the partial index idx_calls_call_id:
+// without it SQLite reads every row of the client.
+const clientCallQuery = costRowsSelect + `
+ WHERE c.call_id = ? AND c.call_id != '' AND c.client = ?
+ ORDER BY c.id`
+
 // ClientCallRows returns the rows of one call id, oldest first: failed
 // attempts, then the row that answered the client. Another client's call
 // reads as no rows.
 func (d *DB) ClientCallRows(ctx context.Context, client, callID string) ([]CostRowOf, error) {
-	return d.costRows(ctx, costRowsSelect+`
- WHERE c.call_id = ? AND c.client = ?
- ORDER BY c.id`, callID, client)
+	return d.costRows(ctx, clientCallQuery, callID, client)
 }
 
 // ClientSessionRows returns the client's rows for one X-Ezllm-Session id,

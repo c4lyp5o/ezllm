@@ -315,7 +315,7 @@ embedded in the binary.
   |------|------|--------|
   | Get started | `Start.tsx` | `verify-first-run`, `verify-start-subs` |
   | Dashboard | `Dashboard.tsx` | `verify-dashboard-qol`, `verify-ledger-health` |
-  | Requests | `Requests.tsx` | `verify-analytics-qol`, `verify-analytics-order` |
+  | Requests | `Requests.tsx` | `verify-analytics-qol`, `verify-analytics-order`, `verify-request-ids` |
   | Stats, Economics | `Stats.tsx`, `Economics.tsx` | `verify-stats`, `verify-ranges`, `verify-pricing-save` |
   | Providers | `Providers.tsx` | `verify-providers-qol`, `verify-quota-groups`, `verify-preset-labels`, `verify-bridges` |
   | Combos | `Combos.tsx` | `verify-combos-qol` |

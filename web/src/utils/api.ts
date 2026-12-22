@@ -735,10 +735,19 @@ export type RequestFilter = {
   range?: RangeKey; /** An exact look-back in hours; wins over range (a 2x window for a prior-period comparison). */ hours?: number; sort?: RequestSort; limit?: number;
   /** Exact ledger names (the dashboard's click-through). */
   account?: string; model?: string; alias?: string; client?: string; session?: string;
+  /** One request, by ezllm's call id or a provider's request id. The server then
+   *  looks through the whole ledger, so the range and other filters are not sent. */
+  id?: string;
   /** Drop zero-token steps (successful rows with no tokens recorded). */
   hideEmpty?: boolean;
 };
 export function requests(f: RequestFilter = {}): Promise<RequestsResp> {
+  if (f.id) {
+    const byID = new URLSearchParams({ id: f.id });
+    if (f.sort) byID.set('sort', f.sort);
+    if (f.limit) byID.set('limit', String(f.limit));
+    return get<RequestsResp>(`/admin/requests?${byID.toString()}`);
+  }
   const hours = f.hours ?? RANGE_HOURS[f.range ?? '24h'];
   const params = new URLSearchParams({ from: new Date(Date.now() - hours * 3600_000).toISOString() });
   if (f.minTin != null) params.set('min_tin', String(f.minTin));

@@ -55,6 +55,14 @@ Back up first: [recovery and upgrades](recovery-runbook.md).
   upgrade: an older ezllm refuses to open a schema 40 database, so going back means
   starting the old version with that backup.
 
+## From before 2.7.0
+
+- **Database schema 41** adds the call id and the app to the ledger. Back up before you
+  upgrade: an older ezllm refuses to open a schema 41 database, so going back means
+  starting the old version with that backup.
+- **Context windows:** set each provider's **Context window** in the dashboard, so ezcode
+  and ezharness know when to summarise. Left at 0, they use their own setting.
+
 ## Settings that no longer exist
 
 ezllm refuses to start while one of these is set, and names the replacement.

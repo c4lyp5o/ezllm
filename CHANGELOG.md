@@ -2,7 +2,7 @@
 
 Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by release; full history via `git log`.
 
-## Unreleased
+## v2.7.0 — Apps that know ezllm
 
 - **Apps can find and use ezllm.** `GET /v1/ezllm` answers a handshake, and
   `GET /v1/ezllm/models` lists what the key may use with each model's context window,

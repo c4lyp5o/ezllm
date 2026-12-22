@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // headroom is the SmartCrusher-style tabular engine (omniroute reference:
@@ -168,11 +169,20 @@ func compactTable(content string, minRows int) (string, bool) {
 		}
 		cols[k] = col
 	}
-	body, err := json.Marshal(cols)
-	if err != nil {
+	// Without HTML escaping: the model reads this text, and <a> must not reach
+	// it as \u003ca\u003e.
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(cols) != nil {
+		return "", false
+	}
+	body := strings.TrimSuffix(b.String(), "\n")
+	// Half a surrogate pair decodes to U+FFFD: that would not be lossless.
+	if strings.ContainsRune(body, utf8.RuneError) && !strings.ContainsRune(content, utf8.RuneError) {
 		return "", false
 	}
 	marker := fmt.Sprintf("[ezllm/headroom: %d rows columnar, lossless — row i = i-th element of each column]",
 		len(rows))
-	return marker + "\n" + string(body), true
+	return marker + "\n" + body, true
 }

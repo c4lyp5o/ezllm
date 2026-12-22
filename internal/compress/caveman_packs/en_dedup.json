@@ -5,7 +5,7 @@
   "rules": [
     {
       "name": "collapse_repeated_and_then",
-      "pattern": "(?:,?\\s*and then){2,}",
+      "pattern": "(?:,?[ \\t]*and then){2,}",
       "replacement": ", then",
       "flags": "gi",
       "category": "dedup",
@@ -14,7 +14,7 @@
     },
     {
       "name": "collapse_repeated_so",
-      "pattern": "(?:\\bso,?\\s+){2,}",
+      "pattern": "(?:\\bso,?[ \\t]+){2,}",
       "replacement": "so ",
       "flags": "gi",
       "category": "dedup",
@@ -23,7 +23,7 @@
     },
     {
       "name": "collapse_repeated_but",
-      "pattern": "(?:\\bbut,?\\s+){2,}",
+      "pattern": "(?:\\bbut,?[ \\t]+){2,}",
       "replacement": "but ",
       "flags": "gi",
       "category": "dedup",
@@ -32,7 +32,7 @@
     },
     {
       "name": "collapse_repeated_basically",
-      "pattern": "(?:\\bbasically,?\\s+){2,}",
+      "pattern": "(?:\\bbasically,?[ \\t]+){2,}",
       "replacement": "",
       "flags": "gi",
       "category": "dedup",
@@ -41,7 +41,7 @@
     },
     {
       "name": "collapse_trailing_politeness",
-      "pattern": "(?:,?\\s*(?:thanks|thank you|cheers|appreciate it)(?:\\s+(?:so much|a lot|very much))?[.!]?){2,}\\s*$",
+      "pattern": "(?:,?[ \\t]*(?:thanks|thank you|cheers|appreciate it)(?:[ \\t]+(?:so much|a lot|very much))?[.!]?){2,}[ \\t]*$",
       "replacement": ", thanks.",
       "flags": "gi",
       "category": "dedup",
@@ -50,7 +50,7 @@
     },
     {
       "name": "collapse_repeated_i_mean",
-      "pattern": "(?:\\bI mean,?\\s+){2,}",
+      "pattern": "(?:\\bI mean,?[ \\t]+){2,}",
       "replacement": "",
       "flags": "gi",
       "category": "dedup",
@@ -59,7 +59,7 @@
     },
     {
       "name": "collapse_repeated_you_know",
-      "pattern": "(?:,?\\s*you know,?){2,}",
+      "pattern": "(?:,?[ \\t]*you know,?){2,}",
       "replacement": "",
       "flags": "gi",
       "category": "dedup",

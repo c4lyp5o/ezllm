@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/c4lyp5o/ezllm/internal/bridgeutil"
 	"github.com/c4lyp5o/ezllm/internal/claudebridge"
 	"github.com/c4lyp5o/ezllm/internal/server"
 )
@@ -165,7 +166,7 @@ func assertLoopback(addr string) error {
 // can still serve, and the per-request behaviour is exercised by the live proof.
 func claudeCLICheck(ctx context.Context, bin string) (version, drift string) {
 	vctx, vcancel := context.WithTimeout(ctx, claudeCheckTimeout)
-	vcmd := exec.CommandContext(vctx, bin, "--version")
+	vcmd := bridgeutil.CheckCommand(vctx, bin, "--version")
 	vcmd.Env = claudeCheckEnv()
 	out, err := vcmd.CombinedOutput()
 	vcancel()
@@ -179,7 +180,7 @@ func claudeCLICheck(ctx context.Context, bin string) (version, drift string) {
 			return version, "start cancelled"
 		}
 		fctx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
-		fcmd := exec.CommandContext(fctx, bin, "-p", f)
+		fcmd := bridgeutil.CheckCommand(fctx, bin, "-p", f)
 		fcmd.Env = claudeCheckEnv()
 		out, err := fcmd.CombinedOutput()
 		timedOut := fctx.Err() != nil
@@ -236,7 +237,7 @@ func claudeLoginCheckOn(ctx context.Context, goos, bin, dir string) (state, plan
 	}
 	actx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(actx, bin, "auth", "status")
+	cmd := bridgeutil.CheckCommand(actx, bin, "auth", "status")
 	cmd.Env = append(claudeCheckEnv(), "CLAUDE_CONFIG_DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil && !(mac && strings.Contains(strings.ToLower(string(out)), `"loggedin": false`)) {

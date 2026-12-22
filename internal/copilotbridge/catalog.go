@@ -27,10 +27,9 @@ func (r *Runner) ListModels(ctx context.Context) ([]Model, error) {
 	out := []Model{{ID: "auto", Object: "model", OwnedBy: "copilot-cli"}}
 	seen := map[string]bool{"auto": true}
 	for _, m := range result.Models {
-		if !modelIDPattern.MatchString(m.ID) {
-			return nil, fmt.Errorf("copilot catalog: invalid model id")
-		}
-		if !seen[m.ID] {
+		// An id this bridge cannot serve is left out; refusing the whole list
+		// for it would leave the old built-in one in place for good.
+		if modelIDPattern.MatchString(m.ID) && !seen[m.ID] {
 			seen[m.ID] = true
 			out = append(out, Model{ID: m.ID, Object: "model", OwnedBy: "copilot-cli"})
 		}

@@ -45,14 +45,7 @@ func fakeAppServer(home string) {
 		f.Close()
 	}
 	if mode == "write_probe" {
-		// Running inside the Landlock domain: try to escape, record the outcome
-		// in CODEX_HOME (writable by design).
-		target, _ := os.ReadFile(filepath.Join(home, "probe_target"))
-		parts := strings.SplitN(strings.TrimSpace(string(target)), "\n", 2)
-		werr := os.WriteFile(parts[0], []byte("escaped"), 0o600)
-		_, rerr := os.ReadFile(parts[1])
-		rec, _ := json.Marshal(map[string]any{"write": fmt.Sprint(werr), "read": fmt.Sprint(rerr)})
-		_ = os.WriteFile(filepath.Join(home, "probe_result.json"), rec, 0o600)
+		probeEscape(home)
 		mode = "ok"
 	}
 
@@ -279,6 +272,9 @@ func fakeExecCLI(home string) {
 	if b, err := os.ReadFile(filepath.Join(home, "mode")); err == nil {
 		mode = strings.TrimSpace(string(b))
 	}
+	if mode == "write_probe" {
+		probeEscape(home)
+	}
 	stdin, _ := io.ReadAll(os.Stdin)
 	rec, _ := json.Marshal(map[string]any{"args": os.Args[1:], "stdin": string(stdin)})
 	_ = os.WriteFile(filepath.Join(home, "exec.json"), rec, 0o600)
@@ -300,4 +296,16 @@ func TestModelsRejectIncompleteCatalog(t *testing.T) {
 	if err == nil || len(models) != 0 {
 		t.Fatalf("expected an error and no partial catalog, got %d rows: %v", len(models), err)
 	}
+}
+
+// probeEscape tries to write and read outside the domain, for the sandbox tests.
+func probeEscape(home string) {
+	// Running inside the Landlock domain: try to escape, record the outcome
+	// in CODEX_HOME (writable by design).
+	target, _ := os.ReadFile(filepath.Join(home, "probe_target"))
+	parts := strings.SplitN(strings.TrimSpace(string(target)), "\n", 2)
+	werr := os.WriteFile(parts[0], []byte("escaped"), 0o600)
+	_, rerr := os.ReadFile(parts[1])
+	rec, _ := json.Marshal(map[string]any{"write": fmt.Sprint(werr), "read": fmt.Sprint(rerr)})
+	_ = os.WriteFile(filepath.Join(home, "probe_result.json"), rec, 0o600)
 }

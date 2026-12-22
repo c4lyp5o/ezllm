@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/c4lyp5o/ezllm/internal/bridgeutil"
 )
 
 // The bridge-check surface: what `ezllm bridge-check copilot` runs before a CLI
@@ -54,7 +56,7 @@ func CLIVersion(bin string) string {
 	// Bounded: a hung CLI must report "unknown", not hang the boot check.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--version", "--no-auto-update")
+	cmd := bridgeutil.CheckCommand(ctx, bin, "--version", "--no-auto-update")
 	cmd.Env = CheckEnv()
 	out, err := cmd.Output()
 	if err != nil {

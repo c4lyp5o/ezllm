@@ -3,6 +3,7 @@ package copilotbridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,5 +82,20 @@ func TestVersionCheckHidesTheMasterKey(t *testing.T) {
 	t.Setenv("EZLLM_MASTER_KEY", "secret")
 	if v := CLIVersion(stubCLI(t, `[ -z "$EZLLM_MASTER_KEY" ] && echo "GitHub Copilot CLI 1.0.105."`)); v != "1.0.105" {
 		t.Fatalf("version = %q: the CLI saw the master key", v)
+	}
+}
+
+// One id the bridge cannot serve must not hide every other model.
+func TestCatalogLeavesOutAnUnusableID(t *testing.T) {
+	msg := func(body string) string {
+		return fmt.Sprintf("printf 'Content-Length: %d\\r\\n\\r\\n%s'\n", len(body), body)
+	}
+	bin := stubCLI(t, msg(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":4}}`)+
+		msg(`{"jsonrpc":"2.0","id":2,"result":{"models":[{"id":"good-model"},{"id":"bad model"}]}}`)+"cat >/dev/null")
+	r := &Runner{Bin: bin}
+	defer r.Close()
+	models, err := r.ListModels(context.Background())
+	if err != nil || len(models) != 2 || models[1].ID != "good-model" {
+		t.Fatalf("models = %+v, err = %v", models, err)
 	}
 }

@@ -211,7 +211,7 @@ A fresh database is seeded with an empty, enabled `ezllm-auto-free` combo (`true
 
 **Combo PATCH semantics:** omitted fields keep their stored value; `compression_profile_id: null` clears the binding. `context_size` is required positive integer when supplied, defaults to 200000 on creation, and is emitted only on combo rows.
 
-**Combo failover cooldown:** transport failures/timeouts and upstream 5xx responses cool only that account endpoint for 5 minutes. Model-specific 401/403/404/429 responses remain failover-able but do not mark the endpoint dead. A 401/403 whose body names model access (`access to model denied`, `model access denied`, `does not have access to`, `no access to model`) parks only that model on that endpoint for the same 5 minutes, and only when another candidate exists. After expiry exactly one half-open probe is admitted; if every candidate is cooling down, no upstream request is sent. When all attempted hops returned an upstream failover response, the last permitted response is returned rather than issuing another call.
+**Combo failover cooldown:** transport failures/timeouts and upstream 5xx responses cool only that account endpoint: 5 minutes after a transport failure, `cooldown_5xx` after a 5xx. Model-specific 401/403/404/429 responses remain failover-able but do not mark the endpoint dead. A 401/403 whose body names model access (`access to model denied`, `model access denied`, `does not have access to`, `no access to model`) parks only that model on that endpoint for 5 minutes, and only when another candidate exists. After expiry exactly one half-open probe is admitted; if every candidate is cooling down, no upstream request is sent. When all attempted hops returned an upstream failover response, the last permitted response is returned rather than issuing another call.
 
 Dashboard payload. One call, so the first paint is a single round trip. Admin only: this
 is where the detail lives that `/healthz` never shows.
@@ -877,7 +877,7 @@ Also `POST /admin/keys/{keyId}/quota` → `200` to force a live read + snapshot 
 One rule per `(account_id, model_id)`: a rolling **token cap** and/or an **allowed-use window**.
 
 - `cap_tokens` — `0` = unlimited; `cap_window` — `5h | daily | weekly | monthly` (default `monthly`).
-- `max_context_tokens` — the declared context window (default `0` = unknown/unlimited). Requests whose estimated token count exceeds it are filtered before dispatch — no wasted upstream call. The estimate is `len(body)/4`, a conservative heuristic.
+- `max_context_tokens` — the declared context window (default `0` = unknown/unlimited). Requests whose estimated token count exceeds it are filtered before dispatch — no wasted upstream call. The estimate is 4 bytes per token; an inline picture, sound or file counts as 1,600 tokens, and an uploaded file as none. When no provider's window is large enough, the answer is `400` with `code: "context_length_exceeded"`.
 - `win_start` / `win_end` — `HH:MM` local to `win_tz`; `end < start` wraps midnight; both empty =
   always allowed; an identical pair is rejected (empty window, not all-day).
 - `win_days` — CSV of `0–6` (Sun=0), `""` = every day; `win_tz` — an explicit

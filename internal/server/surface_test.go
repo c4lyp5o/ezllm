@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // failingAuth is a store that cannot answer.
@@ -158,5 +159,53 @@ func TestLiveFeedEndsWithItsSession(t *testing.T) {
 	<-done
 	if reqCtx.Err() != nil {
 		t.Fatal("the feed outlived its session")
+	}
+}
+
+// A request no provider can take is the caller's to fix: 400 with the words
+// clients look for before they shorten a chat, and no upstream call.
+func TestRequestTooLongIsA400(t *testing.T) {
+	calls := 0
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) { calls++ })
+	if _, err := h.db.Writer().Exec(`UPDATE accounts SET max_context_tokens=1000`); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"model":"up/gpt-6-luna","messages":[{"role":"user","content":"` + strings.Repeat("words ", 2000) + `"}]}`
+	code, _, got := h.do("POST", "/v1/chat/completions", "tok-infer", body)
+	if code != http.StatusBadRequest || !strings.Contains(got, `"code":"context_length_exceeded"`) || !strings.Contains(got, "prompt is too long") {
+		t.Errorf("too long = %d %s, want 400 context_length_exceeded", code, got)
+	}
+	if calls != 0 {
+		t.Errorf("%d upstream calls for a refused request", calls)
+	}
+}
+
+// An upload's ledger row carries the session like every other request's, or the
+// session's cost leaves it out.
+func TestUploadsBelongToTheirSession(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"hi"}`)
+	})
+	form := "--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nup/gpt-6-luna\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\naaaa\r\n--b--\r\n"
+	req := httptest.NewRequest("POST", "/v1/audio/transcriptions", strings.NewReader(form))
+	req.Header.Set("Authorization", "Bearer tok-infer")
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+	req.Header.Set("X-Ezllm-Session", "s1")
+	rec := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec, req)
+	if err := h.db.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	if err := h.db.Reader().QueryRow(`SELECT COALESCE(session_id,'') FROM calls ORDER BY id DESC LIMIT 1`).Scan(&session); err != nil || session != "s1" {
+		t.Fatalf("session = %q, %v (answer %d %s)", session, err, rec.Code, rec.Body)
+	}
+}
+
+// The ledger's error text is cut between characters, never inside one.
+func TestLedgerErrorIsCutOnACharacter(t *testing.T) {
+	if got := truncateLedgerErr("a" + strings.Repeat("é", 400)); !utf8.ValidString(got) {
+		t.Errorf("cut inside a character: %q", got[500:])
 	}
 }

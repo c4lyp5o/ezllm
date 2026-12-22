@@ -30,6 +30,15 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 - **Clearer refusals.** A database that cannot answer is a `503`, not an invalid key, and an
   endpoint ezllm does not have is a JSON `404` that names it. An answer broken off by an
   internal error no longer looks complete.
+- **An ezllm key no longer reaches a provider.** A Gemini app sends its key as
+  `x-goog-api-key`, and ezllm passed that header on with the request. If you used one,
+  replace its key.
+- **Pictures fit the context window.** The size check counted a picture's base64 as text, so
+  one screenshot could be refused as too long. A request that is too long, or that no
+  provider's API can carry, is now a `400` that says so, not a `502`: ezcode, ezharness and
+  Claude Code can shorten the chat and go on.
+- **Headers stay on their side.** A provider's CORS and HSTS headers no longer reach your
+  apps, which made browsers refuse answers, and Java apps work with HTTP/2 providers.
 - **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and
   the live feed ends when its session is revoked or expires.
 

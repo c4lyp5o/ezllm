@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/c4lyp5o/ezllm/internal/proxy"
 	"github.com/c4lyp5o/ezllm/internal/store"
+	"github.com/c4lyp5o/ezllm/internal/translate"
 )
 
 // statusClientClosedRequest is the recording convention for "the caller hung
@@ -96,7 +98,8 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 	// so the next dispatch rotates; a 4xx is the REQUEST's fault and keeps
 	// the hold (operator decision 2026-10-13).
 	clientGone := r.Context().Err() != nil || errors.Is(ferr, context.Canceled)
-	if hopAttributableFailure(res, ferr, clientGone) && !strings.Contains(served.Alias, "/") {
+	refusedStatus, refusedExtra := requestRefusal(ferr)
+	if refusedStatus == 0 && hopAttributableFailure(res, ferr, clientGone) && !strings.Contains(served.Alias, "/") {
 		s.resolver.MarkHopBad(served.Alias, served)
 	}
 	// Only a delivered, completed 2xx moves sticky_last_good: a translated
@@ -146,6 +149,11 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 			}
 			writeErrExtra(w, status, "model_unavailable", ferr.Error(),
 				map[string]any{"reason": ferr.Error(), "rule": rule})
+		} else if refusedStatus != 0 {
+			// Nothing was dialed: no hop can take THIS request. A 502 made
+			// clients retry it unchanged instead of fixing it.
+			status = refusedStatus
+			writeErrExtra(w, status, "invalid_request_error", strings.TrimPrefix(ferr.Error(), "translate: "), refusedExtra)
 		} else if clientGone {
 			// The CALLER hung up — closed tab, cancelled agent run, shutdown.
 			// 499 is the recording convention for "client closed request": the
@@ -207,6 +215,21 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 	s.ledger(call)
 }
 
+// requestRefusal reports a dispatch error that is about the request itself: it
+// is too long for every hop, or it uses something no hop's API can carry. The
+// status is 0 for anything else.
+func requestRefusal(err error) (status int, extra map[string]any) {
+	var tooLong *proxy.RequestTooLong
+	if errors.As(err, &tooLong) {
+		return http.StatusBadRequest, map[string]any{"code": "context_length_exceeded"}
+	}
+	var unsupported *translate.UnsupportedFieldError
+	if errors.As(err, &unsupported) {
+		return http.StatusBadRequest, map[string]any{"code": "unsupported_parameter", "param": unsupported.Field}
+	}
+	return 0, nil
+}
+
 // maxLedgerErrBytes bounds the calls.err column: upstream bodies and Go
 // error chains can run to kilobytes of repeated text per attempted hop, and
 // retention is off by default — an unbounded err column grows the ledger
@@ -218,7 +241,11 @@ func truncateLedgerErr(s string) string {
 	if len(s) <= maxLedgerErrBytes {
 		return s
 	}
-	return s[:maxLedgerErrBytes] + "…[truncated]"
+	cut := maxLedgerErrBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut-- // never split a character: the column is text
+	}
+	return s[:cut] + "…[truncated]"
 }
 
 // streamOutcomeLabel classifies a delivered stream for the ledger (schema v34,

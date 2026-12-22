@@ -22,6 +22,7 @@ var hopByHop = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true,
 	"Proxy-Authorization": true, "Te": true, "Trailer": true,
 	"Transfer-Encoding": true, "Upgrade": true,
+	"Proxy-Connection": true, "Http2-Settings": true,
 	// identity/length are recomputed by net/http for the client side
 	"Content-Length": true,
 }
@@ -31,6 +32,8 @@ var hopByHop = map[string]bool{
 var stripAlways = map[string]bool{
 	"Authorization":   true, // adapter re-applies the provider's own credential
 	"X-Api-Key":       true,
+	"X-Goog-Api-Key":  true, // how a Gemini app sends its ezllm key
+	"Api-Key":         true, // how an Azure-style client does
 	"Cookie":          true,
 	"Host":            true,
 	"Content-Length":  true,
@@ -80,15 +83,34 @@ var stripAlways = map[string]bool{
 // adapter's extraStrip, both matched case-insensitively. It runs per attempt,
 // so it builds nothing: CanonicalHeaderKey returns an already-canonical key
 // without allocating, and extraStrip is a handful of names compared in place.
+//
+// Hop-by-hop headers, and any the client's Connection header names, belong to
+// its connection to ezllm. Repeating them broke clients: Java's HttpClient
+// offers "Upgrade: h2c" on plain HTTP, and Go refuses to send that to an
+// HTTP/2 provider.
 func copyClientHeaders(dst, src *http.Request, extraStrip []string) {
+	connection := src.Header.Values("Connection")
 	for k, vs := range src.Header {
-		if stripAlways[http.CanonicalHeaderKey(k)] || containsFold(extraStrip, k) {
+		canonical := http.CanonicalHeaderKey(k)
+		if stripAlways[canonical] || hopByHop[canonical] || containsFold(extraStrip, k) || namedIn(connection, k) {
 			continue
 		}
 		for _, v := range vs {
 			dst.Header.Add(k, v)
 		}
 	}
+}
+
+// namedIn reports whether a comma-separated header lists name.
+func namedIn(values []string, name string) bool {
+	for _, v := range values {
+		for f := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(f), name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func containsFold(names []string, k string) bool {
@@ -100,11 +122,26 @@ func containsFold(names []string, k string) bool {
 	return false
 }
 
+// siteHeaders are response headers in which a provider speaks for its own site.
+// On ezllm's answers they would speak for ezllm's: HSTS would bind the
+// operator's domain, and Alt-Svc would send clients to another port.
+var siteHeaders = map[string]bool{
+	"Strict-Transport-Security": true, "Alt-Svc": true, "Nel": true,
+	"Report-To": true, "Reporting-Endpoints": true, "X-Frame-Options": true,
+	"Content-Security-Policy": true, "Content-Security-Policy-Report-Only": true,
+	"X-Content-Type-Options": true, "Referrer-Policy": true, // ezllm sets its own
+}
+
 func copyResponseHeaders(w http.ResponseWriter, resp *http.Response) {
 	for k, vs := range resp.Header {
 		canonical := http.CanonicalHeaderKey(k)
 		if hopByHop[canonical] || canonical == "Set-Cookie" || canonical == "Set-Cookie2" || canonical == "Clear-Site-Data" ||
-			canonical == bridgeutil.SlotWaitHeader {
+			canonical == bridgeutil.SlotWaitHeader || siteHeaders[canonical] {
+			continue
+		}
+		// CORS is ezllm's to answer (withCORS). A second Allow-Origin, as
+		// OpenAI and others send, makes a browser refuse the whole answer.
+		if strings.HasPrefix(canonical, "Access-Control-") {
 			continue
 		}
 		// X-Ezllm-* answers speak for THIS gateway (the call id, the hop that

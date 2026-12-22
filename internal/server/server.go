@@ -987,7 +987,7 @@ func (s *Server) inferenceMultipart(w http.ResponseWriter, r *http.Request, surf
 	// finishDispatch as JSON: 429 for a rate-limited combo, hop health, the
 	// failover trail.
 	served, res, ferr := s.dispatcher.ForwardCandidates(r.Context(), w, r, routes, body)
-	s.finishDispatch(w, r, store.Call{TS: start, Client: client, IP: cip, Surface: store2surface(surface)},
+	s.finishDispatch(w, r, store.Call{TS: start, Client: client, IP: cip, Surface: store2surface(surface), SessionID: sessionOf(r)},
 		routes, served, res, ferr)
 }
 

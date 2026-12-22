@@ -105,6 +105,7 @@ func fakeAppServer(home string) {
 			var id string
 			_ = json.Unmarshal(m.ID, &id)
 			results[id] = resultText(m.Result)
+			_ = os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "tool_result.json"), m.Result, 0o600)
 			switch {
 			case mode == "tools" && id == "srv-1":
 				finishWith("KL is " + results["srv-1"])

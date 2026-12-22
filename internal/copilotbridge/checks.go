@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -41,6 +42,10 @@ type Preflight struct {
 	ProtocolVersion int
 }
 
+// CheckEnv is the environment of the checks that need no login: the turns'
+// allowlist, so the CLI never sees ezllm's master key or provider keys.
+func CheckEnv() []string { return childEnv(os.Environ(), "") }
+
 // CLIVersion reads `copilot --version` ("GitHub Copilot CLI 1.0.105.") and
 // returns the version token, or "unknown" when the binary cannot be asked. Without
 // --no-auto-update a CLI hands over to the newest release unpacked in its cache,
@@ -49,7 +54,9 @@ func CLIVersion(bin string) string {
 	// Bounded: a hung CLI must report "unknown", not hang the boot check.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version", "--no-auto-update").Output()
+	cmd := exec.CommandContext(ctx, bin, "--version", "--no-auto-update")
+	cmd.Env = CheckEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -74,6 +81,7 @@ func RunPreflight(ctx context.Context, bin, home string) (Preflight, error) {
 		return p, errors.New("the CLI did not report a version (`copilot --version`)")
 	}
 	r := &Runner{Bin: resolved, Home: home, Timeout: probeTimeout}
+	defer r.Close()
 	// One child covers both: the handshake proves the undocumented channel is
 	// still there and at our protocol, and a created session proves the login.
 	if p.ProtocolVersion, err = r.probeChannel(ctx); err != nil {

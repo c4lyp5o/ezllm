@@ -138,14 +138,16 @@ roles, and `detail` values other than omitted/`auto` are refused. Global bridge
 bounds are four images, 4 MiB decoded per image, 8 MiB total and 20 million
 pixels per image; stricter model limits also apply before inference. The bridge
 uses native in-memory attachments and never falls back to a text-only request.
-Input validation returns `400 invalid_request`; unverified/non-vision models
-return `400 vision_unsupported`, and advertised model-limit refusals return
-`400 invalid_image`, all in the existing OpenAI error envelope.
+A broken image returns `400 invalid_request`; one past these bounds returns
+`400 chat_content_unsupported` and unverified/non-vision models return
+`400 vision_unsupported`, and a combo tries its next provider on both.
+Advertised model-limit refusals return `400 invalid_image`. All use the
+existing OpenAI error envelope.
 See [the Copilot runbook](copilot-bridge-runbook.md) for tested limits and
 behavior. Antigravity continues to reject image input.
 
-Antigravity ignores `reasoning_effort`: the model sets the level
-(`gemini-4-hydrogen-high`).
+Antigravity turns `reasoning_effort` into the model of that level
+(`gemini-4-hydrogen-high`), or the nearest one below it that the login lists.
 
 AGY tool-adapter conversation caching is on by default wherever the CLI
 supports it (`EZLLM_AGY_BRIDGE_CACHE=off` disables it). Clients continue

@@ -49,6 +49,15 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   `responses_models` pattern no longer catches a provider's embedding and image models.
 - **Headers stay on their side.** A provider's CORS and HSTS headers no longer reach your
   apps, which made browsers refuse answers, and Java apps work with HTTP/2 providers.
+- **Subscription bridges fail honestly.** A chat that is too long or a request Claude
+  refuses is a `400` your app can act on; it was a `502`, which sent the same request again
+  and rested a healthy login. A model, picture, tool schema or effort one bridge cannot take
+  now moves a combo to its next provider instead of ending the request.
+- **Bridges keep more and hold less.** ChatGPT sees the pictures a tool returned, and
+  Antigravity accepts tool history from other models. A CLI whose output cannot be read no
+  longer holds its slot, for good on the Claude bridge.
+- **Bridge CLIs see less of your server.** The start checks for Claude and Copilot no longer
+  get `EZLLM_MASTER_KEY` or provider keys, and Copilot runs in its own empty folder, not `/tmp`.
 - **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and
   the live feed ends when its session is revoked or expires.
 

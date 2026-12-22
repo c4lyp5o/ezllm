@@ -149,7 +149,8 @@ func (r *Runner) takeWorkerLocked(turn *ChannelTurn) (_ *channelWorker, stale []
 	w := &channelWorker{born: time.Now(), binary: st, done: make(chan struct{})}
 	// No request context: an explicit lease cancellation or Close owns termination.
 	w.cmd = exec.Command(r.Bin, "--headless", "--stdio", "--no-auto-update", "--log-level", "error", "--disable-builtin-mcps")
-	w.cmd.Dir = os.TempDir()
+	r.init()
+	w.cmd.Dir = r.cwd()
 	w.cmd.Env = childEnv(os.Environ(), r.Home)
 	w.cmd.WaitDelay = 5 * time.Second
 	bridgeutil.SetProcessGroup(w.cmd) // stop kills the whole group
@@ -272,5 +273,9 @@ func (r *Runner) Close() {
 		} else {
 			w.stop()
 		}
+	}
+	r.init()
+	if r.workDir != "" {
+		os.RemoveAll(r.workDir)
 	}
 }

@@ -76,3 +76,23 @@ func TestContentRefusalFailsOverWithoutParking(t *testing.T) {
 		t.Fatalf("unexpected cooldown: %+v", cos)
 	}
 }
+
+// A model or picture support this hop lacks is a fact about the hop as well.
+func TestMissingModelOrVisionFailsOver(t *testing.T) {
+	for _, code := range []string{"unknown_model", "model_not_found", "vision_unsupported"} {
+		refused := upstub(t, http.StatusBadRequest, `{"error":{"message":"not on this login","type":"invalid_request_error","code":"`+code+`"}}`)
+		defer refused.Close()
+		good := upstub(t, http.StatusOK, `{"ok":true,"model":"capable"}`)
+		defer good.Close()
+		d := newDispatcher()
+		req, body := reqWithBody(`{"model":"day","messages":[{"role":"user","content":"hi"}]}`)
+		rec := httptest.NewRecorder()
+		_, _, err := d.ForwardCandidates(context.Background(), rec, req, []Route{textRoute(refused.URL, "day"), textRoute(good.URL, "capable")}, body)
+		if err != nil || rec.Code != http.StatusOK {
+			t.Errorf("%s: client saw %d %s (%v), want hop 2's 200", code, rec.Code, rec.Body, err)
+		}
+		if cos := d.Cooldowns(); len(cos) != 0 {
+			t.Errorf("%s: Cooldowns() = %+v, want none", code, cos)
+		}
+	}
+}

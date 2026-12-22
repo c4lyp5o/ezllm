@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -25,6 +26,38 @@ var secretColumns = []secretColumn{
 	{"provider_keys", "key_plain", func(r *RotateResult) *int { return &r.ProviderKeys }},
 	{"accounts", "management_key_plain", func(r *RotateResult) *int { return &r.ManagementKeys }},
 	{"notification_channels", "secrets", func(r *RotateResult) *int { return &r.ChannelSecrets }},
+}
+
+// HasEncryptedSecrets reports whether the database at path holds any value
+// encrypted under a master key. No database, or one without these tables, has
+// none. It opens the file read-only and changes nothing.
+func HasEncryptedSecrets(ctx context.Context, path string) (bool, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return false, nil
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	for _, col := range secretColumns {
+		has, err := hasColumn(ctx, db, col.table, col.column)
+		if err != nil {
+			return false, fmt.Errorf("store: look for encrypted secrets: %w", err)
+		}
+		if !has {
+			continue
+		}
+		var n int
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+col.table+` WHERE `+col.column+` LIKE ?)`, cryptoPrefix+"%").Scan(&n)
+		if err != nil {
+			return false, fmt.Errorf("store: look for encrypted secrets: %w", err)
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // RotateMasterKey re-encrypts every stored secret from oldSecret to newSecret

@@ -249,6 +249,18 @@ ON CONFLICT(namespace) DO UPDATE SET
 	return id, nil
 }
 
+// SeedAccount adds an account from config.yaml unless its namespace or name is
+// already taken, and reports whether it did. An existing account is the
+// dashboard's: nothing about it changes.
+func (d *DB) SeedAccount(ctx context.Context, a provider.Account) (bool, error) {
+	var taken bool
+	if err := d.w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE namespace=? OR name=?)`, a.Namespace, a.Name).Scan(&taken); err != nil || taken {
+		return false, err
+	}
+	_, err := d.UpsertAccount(ctx, a)
+	return err == nil, err
+}
+
 // AddKey stores a provider key in plaintext by explicit operator choice.
 // Callers MUST have tested it first (the registration flow does); this only persists.
 func (d *DB) AddKey(ctx context.Context, accountID int64, label, plaintext string) (int64, string, error) {

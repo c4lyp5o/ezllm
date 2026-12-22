@@ -12,7 +12,8 @@ The first one that is set wins:
 2. `EZLLM_MASTER_KEY_FILE`: a file that holds it.
 3. `ezllm-master.key` in the data folder (`/data/ezllm-master.key` in Docker).
 
-When there is none, ezllm makes one on its first start and saves it with mode `600`. The
+When there is none, ezllm makes one on its first start and saves it with mode `600`. If the
+file goes missing later, ezllm does not start until you put it back. The
 quick start sets `EZLLM_MASTER_KEY_FILE` to the data folder, so the key is backed up with
 the database.
 

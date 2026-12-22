@@ -16,9 +16,9 @@ request_limits:
 # off unless you see header-stall hops — non-streamed generation sends headers
 # only at completion, so a short value cuts long answers.
 
-# NOTHING BELOW IS SEEDED BY DEFAULT — every uncommented entry is upserted into
-# SQLite at boot, ENABLED and with no key, so it appears in a fresh instance's
-# provider list and logs "model sync failed at boot" until a key is added.
+# NOTHING BELOW IS SEEDED BY DEFAULT — an uncommented entry is added to SQLite
+# at the next start, ENABLED and with no key. Once added it belongs to the
+# dashboard: later edits here change nothing.
 # Add accounts through Providers → Add provider in the dashboard, or uncomment
 # an example here to bootstrap one. An empty map is valid.
 providers:

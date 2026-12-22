@@ -34,6 +34,7 @@ import (
 	"github.com/c4lyp5o/ezllm/internal/rules"
 	"github.com/c4lyp5o/ezllm/internal/settings"
 	"github.com/c4lyp5o/ezllm/internal/store"
+	"github.com/c4lyp5o/ezllm/internal/tzloc"
 )
 
 type ctxKey int
@@ -226,7 +227,7 @@ func usageTZOrDefault(tz string) *time.Location {
 	if strings.TrimSpace(tz) == "" {
 		return time.UTC
 	}
-	if loc, err := time.LoadLocation(strings.TrimSpace(tz)); err == nil {
+	if loc, err := tzloc.Load(strings.TrimSpace(tz)); err == nil {
 		return loc
 	}
 	return time.UTC
@@ -1204,10 +1205,10 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 				"tz applies only to group_by=day")
 			return
 		}
-		l, err := time.LoadLocation(v)
+		l, err := tzloc.Load(v)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid_request_error",
-				fmt.Sprintf("tz %q does not resolve to a time zone on this host (use an IANA name like Europe/Berlin)", v))
+				fmt.Sprintf("tz %q does not resolve to a time zone on this host (use an IANA name like Europe/Berlin, or an offset like +08:00)", v))
 			return
 		}
 		loc = l
@@ -1215,7 +1216,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 
 	var usedTZ string
 	if groupBy == "day" {
-		usedTZ = loc.String()
+		usedTZ = tzloc.Name(loc)
 	}
 	// Shared across callers for reportTTL (reportcache.go). An open-ended
 	// default window is rounded to the TTL so simultaneous polls share it.

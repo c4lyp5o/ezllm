@@ -38,6 +38,7 @@ import (
 	"github.com/c4lyp5o/ezllm/internal/server"
 	"github.com/c4lyp5o/ezllm/internal/settings"
 	"github.com/c4lyp5o/ezllm/internal/store"
+	"github.com/c4lyp5o/ezllm/internal/tzloc"
 )
 
 func main() {
@@ -115,7 +116,7 @@ func run() error {
 	// the gateway is quiet or the switch did not take.
 	// Boot lines before the operator settings load already use the deployment
 	// usage timezone when it is set (an unresolvable name fails later, loudly).
-	if loc, err := time.LoadLocation(strings.TrimSpace(os.Getenv("EZLLM_USAGE_TZ"))); err == nil && os.Getenv("EZLLM_USAGE_TZ") != "" {
+	if loc, err := tzloc.Load(strings.TrimSpace(os.Getenv("EZLLM_USAGE_TZ"))); err == nil {
 		logx.SetLocation(loc)
 	}
 	announceLogging(log, level, jsonFormat, color)
@@ -143,6 +144,10 @@ func run() error {
 	if err := translationFromEnv(&cfg.Translation, os.Getenv); err != nil {
 		return err
 	}
+	dbPath := filepath.Join(cfg.DataDir, "ezllm.sqlite")
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	// ── master key (at-rest encryption of provider keys) ────────────────
 	masterSecret := strings.TrimSpace(os.Getenv("EZLLM_MASTER_KEY"))
 	if masterSecret == "" {
@@ -152,6 +157,9 @@ func run() error {
 			if masterPath, err = defaultMasterKeyPath(cfg.DataDir, home); err != nil {
 				return fmt.Errorf("master key: %w", err)
 			}
+		}
+		if err := refuseLostMasterKey(ctx, masterPath, dbPath); err != nil {
+			return fmt.Errorf("master key: %w", err)
 		}
 		var created bool
 		masterSecret, created, err = loadOrCreateMasterKey(masterPath)
@@ -164,12 +172,7 @@ func run() error {
 
 	}
 
-	// ── data dir + store ──
-	dbPath := filepath.Join(cfg.DataDir, "ezllm.sqlite")
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+	// ── store ──
 	openCtx, cancelOpen := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelOpen()
 
@@ -242,9 +245,9 @@ func run() error {
 	registry.Register(provider.NewGeminiWeb(origin+"/internal/geminiweb/v1", client))
 	registry.Register(provider.NewClaudeWeb(origin+"/internal/claudeweb/v1", client))
 
-	// Seed accounts from config (idempotent; config is bootstrap only —
-	// everything after M3 is managed through the admin API).
-	if err := seed(openCtx, db, cfg, registry, log); err != nil {
+	// Seed accounts from config (bootstrap only: an account that exists is
+	// managed in the dashboard and is left alone).
+	if err := seed(openCtx, db, cfg, log); err != nil {
 		return fmt.Errorf("seed: %w", err)
 	}
 	dispatcher := proxy.NewDispatcher(client, registry)
@@ -315,25 +318,11 @@ func run() error {
 	log.Info("translation", "enabled", cfg.Translation.Enabled,
 		"responses_wire_models", cfg.Translation.ResponsesModels)
 
-	// EZLLM_USAGE_TZ sets the default zone for group_by=day bucketing so the
-	// dashboard's day view agrees with a usage rule's day. Validated HERE,
-	// at boot, with the real resolver — not with a regex. A typo must be a
-	// startup error: the C5 lesson is that a tz which fails to resolve and
-	// falls back silently is an 8-hour window shift with nothing pointing at
-	// it, and the operator just sees a rule that "is not working".
-	//
-	// Per-request ?tz= still overrides it; this is only the default.
+	// The default zone for group_by=day bucketing, so the dashboard's day view
+	// agrees with a usage rule's day. operatorSettings already refused a zone
+	// that does not resolve. Per-request ?tz= still overrides it.
 	usageTZ := policy.UsageTZ
-
-	if usageTZ != "" {
-		loc, err := time.LoadLocation(usageTZ)
-		if err != nil {
-			return fmt.Errorf("EZLLM_USAGE_TZ=%q does not resolve to a time zone on this host "+
-				"(use an IANA name like Europe/Berlin, or unset it for UTC): %w", usageTZ, err)
-		}
-		_ = loc
-		log.Info("usage day bucketing zone", "tz", usageTZ)
-	}
+	log.Info("usage day bucketing zone", "tz", usageTZ)
 
 	listenSource := "default"
 	if cfg.Explicit["listen"] {
@@ -516,67 +505,35 @@ func seedRateLimiter(ctx context.Context, db *store.DB, l *ratelimit.Limiter, lo
 	}
 }
 
-// Provider API keys are entered through the dashboard, never environment variables.
-func seed(ctx context.Context, db *store.DB, cfg *config.Config, registry *provider.Registry, log *slog.Logger) error {
-	for name, p := range cfg.Providers {
+// seed adds the config.yaml providers that do not exist yet. It never touches
+// one that does: the dashboard owns it from then on, and overwriting it turned
+// a disabled provider back on at every restart. Provider keys are entered
+// through the dashboard. Nothing here calls a provider: the catalog job lists
+// every account's models shortly after the start, and a provider that hangs
+// must not hold up or fail the boot.
+func seed(ctx context.Context, db *store.DB, cfg *config.Config, log *slog.Logger) error {
+	for _, name := range cfg.ProviderNames() {
+		p := cfg.Providers[name]
 		kind, err := provider.ParseKind(p.Kind)
 		if err != nil {
 			return fmt.Errorf("provider %q: %w", name, err)
 		}
-		ns := p.Namespace
-		if ns == "" {
-			ns = name
-		}
-		acct := provider.Account{
-			Name: name, Namespace: ns, Kind: kind, BaseURL: p.BaseURL,
+		added, err := db.SeedAccount(ctx, provider.Account{
+			Name: name, Namespace: cfg.Namespace(name), Kind: kind, BaseURL: p.BaseURL,
 			Enabled:               true,
 			RequiresSessionHeader: p.RequiresSession(),
 			ProbeDelay:            time.Duration(p.ProbeDelayMs) * time.Millisecond,
 			CustomHeaders:         p.CustomHeaders,
 			QuotaMode:             p.QuotaMode,
-		}
-		id, err := db.UpsertAccount(ctx, acct)
+		})
 		if err != nil {
 			return fmt.Errorf("account %q: %w", name, err)
 		}
-		// Sync the catalog so /v1/models and namespace resolution work.
-		// NOTE: pass the PERSISTED id — the local struct's ID is zero here, and
-		// PickKey(0) fails with "store: not found" (this exact bug hid the
-		// catalog at boot).
-		acct.ID = id
-		if models, err := syncModels(ctx, db, registry, acct); err != nil {
-			log.Warn("model sync failed at boot (routing still works; sync later via admin)",
-				"provider", name, "err", err)
-		} else {
-			log.Info("synced model catalog", "provider", name, "models", len(models))
+		if added {
+			log.Info("provider added from config.yaml", "provider", name, "action", "add its key in the dashboard")
 		}
 	}
-
-	// Client tokens and provider credentials are managed in SQLite through admin APIs.
 	return nil
-}
-
-// syncModels fetches and stores an account's catalog. Failures are non-fatal at
-// boot (an empty catalog still routes — the upstream is authoritative).
-func syncModels(ctx context.Context, db *store.DB, registry *provider.Registry, acct provider.Account) ([]provider.ModelInfo, error) {
-	ad, err := registry.Get(acct.Kind)
-	if err != nil {
-		return nil, err
-	}
-	key, err := db.PickKey(ctx, acct.ID)
-	if err != nil {
-		return nil, err
-	}
-	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	models, err := ad.ListModels(sctx, acct, key.Plaintext)
-	if err != nil {
-		return nil, err
-	}
-	if err := db.UpsertModels(ctx, acct.ID, models); err != nil {
-		return models, err
-	}
-	return models, nil
 }
 
 // shadowSamplerFor arms the discarded shadow-compression pass (addendum #7)

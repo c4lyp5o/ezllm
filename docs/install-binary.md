@@ -306,9 +306,9 @@ Always set `EZLLM_MASTER_KEY_FILE`, and keep the key with the data. Without it y
 provider keys cannot be read ([master key](master-key-runbook.md)). On Windows, use `/`
 in `config.yaml` paths. Every setting: [environment](environment.md).
 
-Each provider you uncomment in `config.yaml` is added at start, without a key. It logs
-`model sync failed at boot` until you add one. Removing it from the file later does not
-remove it from ezllm.
+Each provider you uncomment in `config.yaml` is added at start, without a key. Add its key
+in the dashboard, and change it there from then on: later edits in the file do nothing,
+and removing it from the file does not remove it from ezllm.
 
 To copy the data while ezllm is running, use an
 [online backup](master-key-runbook.md#back-it-up). A plain copy of a running

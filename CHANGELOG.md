@@ -20,6 +20,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   `X-Ezllm-*` headers no longer reach the client. Schema 41.
 - **A provider's context window is set in its edit form.** It was only settable through
   the API.
+- **Starting is safer.** A saved timezone such as `+08:00` no longer stops the next start,
+  and neither does a `config.yaml` provider that hangs. `config.yaml` adds providers that
+  are missing and no longer overwrites dashboard edits. A lost master key file is named
+  instead of replaced, and `ezllm token create` refuses a folder without a database.
 
 ## v2.6.1 — Bridge login check and ledger fixes
 

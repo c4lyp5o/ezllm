@@ -79,7 +79,7 @@ func TestContentRefusalFailsOverWithoutParking(t *testing.T) {
 
 // A model or picture support this hop lacks is a fact about the hop as well.
 func TestMissingModelOrVisionFailsOver(t *testing.T) {
-	for _, code := range []string{"unknown_model", "model_not_found", "vision_unsupported"} {
+	for _, code := range []string{"unknown_model", "model_not_found", "vision_unsupported", "unsupported_feature"} {
 		refused := upstub(t, http.StatusBadRequest, `{"error":{"message":"not on this login","type":"invalid_request_error","code":"`+code+`"}}`)
 		defer refused.Close()
 		good := upstub(t, http.StatusOK, `{"ok":true,"model":"capable"}`)

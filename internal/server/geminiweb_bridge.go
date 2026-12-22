@@ -61,6 +61,9 @@ type geminiwebClientEntry struct {
 const (
 	geminiWebCatalogTTL  = 30 * time.Minute
 	geminiWebRotateEvery = 8 * time.Minute // upstream rotates ~10; stay ahead
+	// geminiWebRotateRetry spaces the attempts after a failed one: asking on
+	// every request slows each of them and draws the endpoint's own limit.
+	geminiWebRotateRetry = time.Minute
 )
 
 // newGeminiWebBridge builds the bridge. geminiBase empty = production
@@ -105,7 +108,7 @@ func (b *geminiWebBridge) clientFor(ctx context.Context, acctID int64, stampedKe
 	if key == "" {
 		pick, err := b.db.PickKey(ctx, acctID)
 		if err != nil {
-			return nil, fmt.Errorf("gemini-web bridge: pick key: %w", err)
+			return nil, webCredentialError{fmt.Errorf("gemini-web bridge: pick key: %w", err)}
 		}
 		key, keyID = pick.Plaintext, pick.ID
 	}
@@ -128,11 +131,11 @@ func (b *geminiWebBridge) clientFor(ctx context.Context, acctID int64, stampedKe
 		}
 	}
 	if strings.TrimSpace(key) == "" {
-		return nil, errors.New("gemini-web bridge: empty credential")
+		return nil, webCredentialError{errors.New("gemini-web bridge: empty credential")}
 	}
 	c, err := geminiweb.NewFromKey(key)
 	if err != nil {
-		return nil, err
+		return nil, webCredentialError{err}
 	}
 	if b.geminiBase != "" {
 		c.WithBase(b.geminiBase)
@@ -166,7 +169,7 @@ func (b *geminiWebBridge) maybeRotate(ctx context.Context, entry *geminiwebClien
 	if err != nil {
 		// Best-effort: leave the client usable with its previous cookie.
 		b.mu.Lock()
-		entry.rotatedAt = time.Time{}
+		entry.rotatedAt = b.retryRotationAt()
 		b.mu.Unlock()
 		return
 	}
@@ -185,14 +188,14 @@ func (b *geminiWebBridge) maybeRotate(ctx context.Context, entry *geminiwebClien
 				b.mu.Lock()
 				entry.client = c
 				entry.key = oldKey
-				entry.rotatedAt = time.Time{}
+				entry.rotatedAt = b.retryRotationAt()
 				b.mu.Unlock()
 				return
 			}
 		}
 		b.mu.Lock()
 		entry.key = oldKey
-		entry.rotatedAt = time.Time{}
+		entry.rotatedAt = b.retryRotationAt()
 		b.mu.Unlock()
 		return
 	}
@@ -210,6 +213,26 @@ func (b *geminiWebBridge) maybeRotate(ctx context.Context, entry *geminiwebClien
 	b.mu.Unlock()
 }
 
+// retryRotationAt is the rotatedAt that makes the next attempt due after
+// geminiWebRotateRetry.
+func (b *geminiWebBridge) retryRotationAt() time.Time {
+	return b.now().Add(geminiWebRotateRetry - geminiWebRotateEvery)
+}
+
+// forget drops a cached client the web app no longer accepts, so the next
+// request opens a new session instead of failing on the old one for good.
+func (b *geminiWebBridge) forget(entry *geminiwebClientEntry, err error) {
+	var st geminiweb.ErrStatus
+	if !errors.As(err, &st) || st.Code < 400 || st.Code >= 500 || st.Code == http.StatusTooManyRequests {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.clients[entry.accountID] == entry {
+		delete(b.clients, entry.accountID)
+	}
+}
+
 // models returns the account's catalog, cached for the TTL.
 func (b *geminiWebBridge) models(ctx context.Context, entry *geminiwebClientEntry) ([]geminiweb.Model, error) {
 	b.mu.Lock()
@@ -225,7 +248,7 @@ func (b *geminiWebBridge) models(ctx context.Context, entry *geminiwebClientEntr
 		return nil, err
 	}
 	if st.Status.Code != 1000 {
-		return nil, fmt.Errorf("gemini-web bridge: account status %d (%s)", st.Status.Code, st.Status.Name)
+		return nil, webCredentialError{fmt.Errorf("gemini-web bridge: account status %d (%s)", st.Status.Code, st.Status.Name)}
 	}
 	b.mu.Lock()
 	entry.catalog = st.Models
@@ -239,14 +262,15 @@ func (b *geminiWebBridge) models(ctx context.Context, entry *geminiwebClientEntr
 func (b *geminiWebBridge) handleModels(w http.ResponseWriter, r *http.Request) {
 	entry, unlock, err := b.resolve(r)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "authentication_error", err.Error())
+		writeGeminiWebErr(w, err)
 		return
 	}
 	defer unlock()
 	b.maybeRotate(r.Context(), entry)
 	models, err := b.models(r.Context(), entry)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "authentication_error", err.Error())
+		b.forget(entry, err)
+		writeGeminiWebErr(w, err)
 		return
 	}
 	type modelEntry struct {
@@ -305,12 +329,12 @@ func (b *geminiWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 	}
 	// Typed refusals — the web protocol has no tool calling, no structured
 	// output, no image input (docs/design/gemini-web-design.md scope fences).
-	if req.Tools != nil {
+	if webBridgeWantsTools(req.Tools) {
 		writeErr(w, http.StatusBadRequest, "unsupported_feature",
 			"gemini-web does not support tool calling; use a gemini-openai account for tools")
 		return
 	}
-	if req.ResponseFormat != nil {
+	if webBridgeWantsFormat(req.ResponseFormat) {
 		writeErr(w, http.StatusBadRequest, "unsupported_feature",
 			"gemini-web does not support structured output (response_format)")
 		return
@@ -322,14 +346,19 @@ func (b *geminiWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 	}
 	entry, unlock, err := b.lockClient(r.Context(), acctID, key)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "authentication_error", err.Error())
+		writeGeminiWebErr(w, err)
 		return
 	}
 	defer unlock()
 	b.maybeRotate(r.Context(), entry)
 	model, err := b.resolveModel(r.Context(), entry, req.Model)
-	if err != nil {
+	if errors.Is(err, errGeminiWebModel) {
 		writeErr(w, http.StatusBadRequest, "model_not_found", err.Error())
+		return
+	}
+	if err != nil { // the catalog did not load: nothing is known about the model
+		b.forget(entry, err)
+		writeGeminiWebErr(w, err)
 		return
 	}
 
@@ -338,7 +367,11 @@ func (b *geminiWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 
 	if !req.Stream {
 		res, err := entry.client.Generate(r.Context(), opts, func(geminiweb.Delta) {})
+		if err == nil && res.Text == "" {
+			err = geminiweb.ErrNoAnswer
+		}
 		if err != nil {
+			b.forget(entry, err)
 			writeErr(w, mapUpstreamStatus(err), "upstream_error", err.Error())
 			return
 		}
@@ -408,7 +441,11 @@ func (b *geminiWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 			emit("", d.Text, "")
 		}
 	})
+	if err == nil && !started {
+		err = geminiweb.ErrNoAnswer
+	}
 	if err != nil {
+		b.forget(entry, err)
 		if !started {
 			// Nothing reached the client: answer with the failure's own
 			// status so failover can act on it.
@@ -452,7 +489,24 @@ func (b *geminiWebBridge) resolveModel(ctx context.Context, entry *geminiwebClie
 			}
 		}
 	}
-	return geminiweb.Model{}, fmt.Errorf("model %q not in this account's catalog (%d models)", requested, len(models))
+	return geminiweb.Model{}, fmt.Errorf("model %q %w (%d models)", requested, errGeminiWebModel, len(models))
+}
+
+var errGeminiWebModel = errors.New("not in this account's catalog")
+
+// webCredentialError marks a failure of the stored login itself. Anything else
+// that goes wrong while a session opens (a timeout, an outage) must not read as
+// one: the account would be shown as signed out.
+type webCredentialError struct{ error }
+
+func (e webCredentialError) Unwrap() error { return e.error }
+
+func writeGeminiWebErr(w http.ResponseWriter, err error) {
+	status, kind := mapUpstreamStatus(err), "upstream_error"
+	if status == http.StatusUnauthorized {
+		kind = "authentication_error"
+	}
+	writeErr(w, status, kind, err.Error())
 }
 
 // resolve maps the stamped headers to an enabled gemini-web account and
@@ -462,7 +516,7 @@ func (b *geminiWebBridge) resolveModel(ctx context.Context, entry *geminiwebClie
 func (b *geminiWebBridge) resolve(r *http.Request) (*geminiwebClientEntry, func(), error) {
 	acctID, key, err := b.credentials(r)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, webCredentialError{err}
 	}
 	return b.lockClient(r.Context(), acctID, key)
 }
@@ -506,7 +560,16 @@ func mapUpstreamStatus(err error) int {
 		}
 		return http.StatusBadGateway
 	}
-	if errors.Is(err, geminiweb.ErrNoAccessToken) {
+	var st geminiweb.ErrStatus
+	if errors.As(err, &st) {
+		switch st.Code {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			return st.Code
+		}
+		return http.StatusBadGateway
+	}
+	var cred webCredentialError
+	if errors.Is(err, geminiweb.ErrNoAccessToken) || errors.As(err, &cred) {
 		return http.StatusUnauthorized
 	}
 	return http.StatusBadGateway

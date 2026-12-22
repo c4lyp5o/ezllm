@@ -153,7 +153,7 @@ func (c *Client) batchExecute(ctx context.Context, rpcs []rpcCall) (string, erro
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("geminiweb: batchexecute: status %d", resp.StatusCode)
+		return "", ErrStatus{Op: "batchexecute", Code: resp.StatusCode}
 	}
 	return string(body), nil
 }

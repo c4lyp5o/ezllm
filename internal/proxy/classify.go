@@ -116,7 +116,8 @@ func refusesHistory(resp *http.Response) bool {
 // carry (codes chat_tools_unsupported, chat_parameter_unsupported and
 // chat_content_unsupported: a tool type, n > 1, a response_format, an image
 // part on a text-only hop), or have no such model or picture support
-// (unknown_model, model_not_found, vision_unsupported). Measured 2026-11-15: a Copilot response_format
+// (unknown_model, model_not_found, vision_unsupported), or are a web provider
+// (unsupported_feature). Measured 2026-11-15: a Copilot response_format
 // refusal still coded protocol_unsupported ended combo "maxine" with three
 // hops left. It describes the HOP, not the body, so a
 // hop that does support tools can serve the identical request — committing the
@@ -132,7 +133,7 @@ func refusesTools(resp *http.Response) bool {
 	s := strings.ToLower(string(peekBody(resp, maxErrPeek)))
 	return strings.Contains(s, "chat_tools_unsupported") || strings.Contains(s, "chat_parameter_unsupported") ||
 		strings.Contains(s, "chat_content_unsupported") || strings.Contains(s, "vision_unsupported") ||
-		strings.Contains(s, `"unknown_model"`) || strings.Contains(s, `"model_not_found"`)
+		strings.Contains(s, `"unsupported_feature"`) || strings.Contains(s, `"unknown_model"`) || strings.Contains(s, `"model_not_found"`)
 }
 
 // deniesModelAccess reports a 401/403 whose body says the HOP cannot reach the

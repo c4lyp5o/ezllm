@@ -93,6 +93,11 @@ type GenerateOptions struct {
 	GemID            string   // optional gem id
 }
 
+// ErrNoAnswer means the stream ended without any answer text, which is what the
+// web app does when it declines a prompt or drops the turn. It is a failure: as
+// a success the caller would get an empty reply and no reason.
+var ErrNoAnswer = errors.New("geminiweb: the stream ended without an answer")
+
 // Delta is one streamed event (text or thoughts, whichever changed).
 type Delta struct {
 	Text     string
@@ -155,7 +160,7 @@ func (c *Client) Generate(ctx context.Context, opts GenerateOptions, onDelta fun
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return GenerateResult{}, fmt.Errorf("geminiweb: generate: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return GenerateResult{}, ErrStatus{Op: "generate", Code: resp.StatusCode, Body: strings.TrimSpace(string(body))}
 	}
 	return c.consumeStream(resp.Body, onDelta)
 }
@@ -368,6 +373,9 @@ func (c *Client) consumePartArray(part []any, lastTexts, lastThoughts map[string
 	// real wire — process the candidates first, then stop.
 	finalChunk, _ := indexValue(partJSON, 25).(string)
 	candidates, _ := indexValue(partJSON, 4).([]any)
+	if len(candidates) > 1 {
+		candidates = candidates[:1] // other drafts of the same answer: one is the reply
+	}
 	for _, cAny := range candidates {
 		cand, ok := cAny.([]any)
 		if !ok {
@@ -422,10 +430,17 @@ func suffixDelta(prev, cur string) string {
 	if cur == prev {
 		return ""
 	}
-	if len(cur) > len(prev) && cur[:len(prev)] == prev {
-		return cur[len(prev):]
+	// Markdown cleanup can rewrite earlier text. What was streamed cannot be
+	// taken back, so go on from where the two part: that repeats a few words at
+	// most, where the whole value would show the answer twice.
+	i := 0
+	for i < len(prev) && i < len(cur) && prev[i] == cur[i] {
+		i++
 	}
-	return cur // non-prefix rewrite (cleanup): emit the whole value
+	for i > 0 && i < len(cur) && !utf8.RuneStart(cur[i]) {
+		i--
+	}
+	return cur[i:]
 }
 
 // defaultMetadata is the zero-turn conversation marker.

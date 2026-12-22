@@ -196,7 +196,7 @@ func (b *claudeWebBridge) handleChatCompletions(w http.ResponseWriter, r *http.R
 	// fences). Tools pass through to claude.ai, but a tool call in the answer
 	// cannot be handed back: the turn then fails with chat_tools_unsupported
 	// (400), so a combo moves on to a hop that serves tools.
-	if req.ResponseFormat != nil {
+	if webBridgeWantsFormat(req.ResponseFormat) {
 		writeErr(w, http.StatusBadRequest, "unsupported_feature",
 			"claude-web does not support structured output (response_format)")
 		return

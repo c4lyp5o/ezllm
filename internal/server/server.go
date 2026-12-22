@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/netip"
 	"runtime/debug"
@@ -1005,7 +1006,10 @@ func resolveErrInfo(err error) (status int, typ string, extra map[string]any) {
 	var nu *router.ErrUnavailable
 	var np *router.ErrPinned
 	var nw *router.ErrWireUnsupported
+	var off *router.ErrDisabled
 	switch {
+	case errors.As(err, &off):
+		return http.StatusNotFound, "model_not_found", nil
 	case errors.As(err, &nf):
 		return http.StatusNotFound, "model_not_found", map[string]any{"available": nf.Hints}
 	case errors.As(err, &np):
@@ -1046,7 +1050,21 @@ func resolveErrInfo(err error) (status int, typ string, extra map[string]any) {
 // rather than a 502 on the multipart ones.
 func writeResolveErr(w http.ResponseWriter, err error) {
 	status, typ, extra := resolveErrInfo(err)
+	var ref *rules.Refusal
+	if errors.As(err, &ref) {
+		setRetryAfter(w, ref.Reason.NextAllowed)
+	}
 	writeErrExtra(w, status, typ, err.Error(), extra)
+}
+
+// setRetryAfter tells a client when a refused request can succeed, in the
+// header its SDK already obeys. The zero time says nothing.
+func setRetryAfter(w http.ResponseWriter, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	secs := max(1, int64(math.Ceil(time.Until(at).Seconds())))
+	w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
 }
 
 func errorStatus(err error) int {

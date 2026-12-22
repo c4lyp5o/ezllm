@@ -3,9 +3,10 @@
 Status codes: `200` ok · `201` created · `400` bad request (incl. an admin JSON body over 1 MiB,
 unknown fields, or trailing data after the object) **or surface-pin refusal** ·
 `401` no/invalid client token · `403` token lacks `admin`, or a cookie-authenticated write
-from another origin · `404` unknown id · `409` conflict (refs exist; unconfirmed pin surface) ·
-`413` inference body over `max_body_mib` · `422` **key test failed** (with `step`) · `429` at cap ·
-`503 authorization_unavailable` when a client token's model allowlist cannot be read (inference
+from another origin · `404` unknown id or endpoint, or a combo or provider that is turned off · `409` conflict (refs exist; unconfirmed pin surface) ·
+`413` inference body over `max_body_mib` · `422` **key test failed** (with `step`) · `429` at cap
+(with `Retry-After` when a rate limit or an allowed-hours rule knows it) · `503 auth_unavailable`
+when a client token cannot be checked, and `503 authorization_unavailable` when a client token's model allowlist cannot be read (inference
 fails closed; a token with no row still has no policy).
 Every route except `/healthz`, the dashboard's static files and the sign-in/setup endpoints
 (`GET|POST /admin/setup`, `POST /admin/login`, `POST /admin/logout`) needs credentials: a client

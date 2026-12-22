@@ -7,10 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/c4lyp5o/ezllm/internal/ratelimit"
+	"github.com/c4lyp5o/ezllm/internal/rules"
 )
 
 // failingAuth is a store that cannot answer.
@@ -207,5 +211,53 @@ func TestUploadsBelongToTheirSession(t *testing.T) {
 func TestLedgerErrorIsCutOnACharacter(t *testing.T) {
 	if got := truncateLedgerErr("a" + strings.Repeat("é", 400)); !utf8.ValidString(got) {
 		t.Errorf("cut inside a character: %q", got[500:])
+	}
+}
+
+// Something the operator turned off is not a gateway fault to retry.
+func TestDisabledRouteIsA404(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
+	for _, q := range []string{`UPDATE accounts SET enabled=0`, `INSERT INTO combos(name,strategy,enabled) VALUES('off','failover',0)`} {
+		if _, err := h.db.Writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, model := range []string{"up/gpt-6-luna", "off"} {
+		code, _, body := h.do("POST", "/v1/chat/completions", "tok-infer", `{"model":"`+model+`","messages":[]}`)
+		if code != http.StatusNotFound || !strings.Contains(body, "is disabled") {
+			t.Errorf("%s = %d %s, want 404 naming it", model, code, body)
+		}
+	}
+}
+
+// A refusal that knows when to try again says so in Retry-After, which SDKs
+// obey; next_allowed in the body is ezllm's own.
+func TestRateRefusalSetsRetryAfter(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[]}`)
+	}, func(o *Options) { o.Dispatcher.SetLimiter(ratelimit.New(nil)) })
+	if _, err := h.db.Writer().Exec(`UPDATE accounts SET rate_limit=1, rate_window='1h'`); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"model":"up/gpt-6-luna","messages":[]}`
+	h.do("POST", "/v1/chat/completions", "tok-infer", body)
+	code, hdr, got := h.do("POST", "/v1/chat/completions", "tok-infer", body)
+	secs, _ := strconv.Atoi(hdr.Get("Retry-After"))
+	if code != http.StatusTooManyRequests || secs < 3500 || secs > 3600 {
+		t.Errorf("second request = %d, Retry-After %q: %s", code, hdr.Get("Retry-After"), got)
+	}
+	rec := httptest.NewRecorder()
+	setRetryAfter(rec, time.Time{})
+	if rec.Header().Get("Retry-After") != "" {
+		t.Error("an unknown time set the header")
+	}
+}
+
+func TestWindowRefusalSetsRetryAfter(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeResolveErr(rec, &rules.Refusal{Reason: rules.Reason{Kind: "window", Detail: "allowed 22:00-06:00", NextAllowed: time.Now().Add(90 * time.Second)}})
+	if got := rec.Header().Get("Retry-After"); got != "90" {
+		t.Errorf("Retry-After = %q, want 90", got)
 	}
 }

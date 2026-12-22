@@ -37,6 +37,9 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   one screenshot could be refused as too long. A request that is too long, or that no
   provider's API can carry, is now a `400` that says so, not a `502`: ezcode, ezharness and
   Claude Code can shorten the chat and go on.
+- **Refusals say when to retry.** A rate limit or an allowed-hours rule sets `Retry-After`,
+  and a combo or provider you turned off is a `404`, which apps do not retry. A
+  `responses_models` pattern no longer catches a provider's embedding and image models.
 - **Headers stay on their side.** A provider's CORS and HSTS headers no longer reach your
   apps, which made browsers refuse answers, and Java apps work with HTTP/2 providers.
 - **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and

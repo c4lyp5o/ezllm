@@ -146,6 +146,7 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 			}
 			if !rl.NextAllowed.IsZero() {
 				rule["next_allowed"] = rl.NextAllowed.Format(time.RFC3339)
+				setRetryAfter(w, rl.NextAllowed)
 			}
 			writeErrExtra(w, status, "model_unavailable", ferr.Error(),
 				map[string]any{"reason": ferr.Error(), "rule": rule})

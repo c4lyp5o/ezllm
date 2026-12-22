@@ -60,7 +60,7 @@ func (d *DB) ExportLedgerRows(ctx context.Context) (*sql.Rows, error) {
 SELECT ts, client, surface, alias, account, model, status, stream,
        ttft_ms, total_ms, tokens_in, tokens_out, tokens_cached_read,
        tokens_cached_write, reasoning_tokens, status,
-       upstream_request_id, failed_request_ids
+       upstream_request_id, failed_request_ids, call_id, app
 FROM calls ORDER BY id DESC`)
 }
 
@@ -72,10 +72,10 @@ func ScanExportRow(rows *sql.Rows) (map[string]any, error) {
 	var status, stream int
 	var ttft, total, tin, tout, cread, cwrite, reasoning sql.NullInt64
 	var statusDup int
-	var requestID, failedIDs string
+	var requestID, failedIDs, callID, app string
 	if err := rows.Scan(&ts, &client, &surface, &alias, &account, &model, &status,
 		&stream, &ttft, &total, &tin, &tout, &cread, &cwrite, &reasoning, &statusDup,
-		&requestID, &failedIDs); err != nil {
+		&requestID, &failedIDs, &callID, &app); err != nil {
 		return nil, err
 	}
 	return map[string]any{
@@ -86,6 +86,7 @@ func ScanExportRow(rows *sql.Rows) (map[string]any, error) {
 		"cached_read": nullInt(cread), "cached_write": nullInt(cwrite),
 		"reasoning":           nullInt(reasoning),
 		"upstream_request_id": requestID, "failed_request_ids": failedIDs,
+		"call_id": callID, "app": app,
 	}, nil
 }
 

@@ -202,6 +202,7 @@ func (s *Server) finishDispatch(w http.ResponseWriter, r *http.Request, call sto
 	// convention observed on the upstream wire. That covers both the
 	// anthropic->openai-chat leg and a hop curated onto the Responses wire.
 	call.Translated = served.Translated || served.ResponsesWire
+	stampCall(r, &call)
 	s.ledgerAttempts(call, res)
 	s.ledger(call)
 }
@@ -266,6 +267,7 @@ func appendNote(err, note string) string {
 func (s *Server) ledgerAttempts(delivery store.Call, res proxy.Result) {
 	for _, c := range res.DiscardedUsage {
 		c.Client, c.IP, c.SessionID = delivery.Client, delivery.IP, delivery.SessionID
+		c.CallID, c.App = delivery.CallID, delivery.App
 		s.ledger(c)
 	}
 }

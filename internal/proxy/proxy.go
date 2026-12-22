@@ -733,6 +733,7 @@ func (d *Dispatcher) commit(ctx context.Context, w http.ResponseWriter, resp *ht
 
 	// Propagate response headers that matter, minus hop-by-hop and identity.
 	copyResponseHeaders(w, resp)
+	setServedHeaders(w, rt, res.UpstreamAttempts)
 	cw, cross := crossWireFor(rt)
 
 	isSSE := strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")
@@ -1503,6 +1504,9 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 		// pointer first: the deferred cleaner must not close it a second time.
 		toCommit := fallbackResp
 		fallbackResp = nil
+		// The parked result counted the attempts made up to it; the request
+		// made more before falling back to it.
+		fallbackResult.UpstreamAttempts = led.used
 		res, err := d.commit(ctx, w, toCommit, *fallbackRoute, fallbackResult, fallbackStart)
 		res.Attempts = attempts
 		// commit builds its own Result, as on the in-loop path: a hop that

@@ -265,6 +265,8 @@ CREATE TABLE IF NOT EXISTS calls (
   upstream_model TEXT,                           -- x-opencode-upstream-model-id
   upstream_request_id TEXT NOT NULL DEFAULT '',  -- v40: provider's id for the served response; '' = none sent
   failed_request_ids  TEXT NOT NULL DEFAULT '',  -- v40: ids of the responses that did not serve
+  call_id        TEXT NOT NULL DEFAULT '',        -- v41: ezllm's id for the request (X-Ezllm-Call); attempt rows share it
+  app            TEXT NOT NULL DEFAULT '',        -- v41: the calling app as it named itself (X-Ezllm-App); '' = not sent
   compression_profile TEXT NOT NULL DEFAULT '',
   compression_applied INTEGER NOT NULL DEFAULT 0,
   prompt_tokens_pre   INTEGER NOT NULL DEFAULT 0,
@@ -331,6 +333,7 @@ CREATE INDEX IF NOT EXISTS idx_calls_acct_model ON calls(account_id, model, ts D
 -- session rollups filter by session_id. Both are new hot paths for /admin only.
 CREATE INDEX IF NOT EXISTS idx_calls_prefix ON calls(model, prefix_sha, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_calls_session ON calls(session_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_calls_call_id ON calls(call_id) WHERE call_id != '';
 
 -- ── tool_usage (v33), FROZEN: tool pruning was rejected 2026-11-04 and its ────
 --    reader/writer code is gone (internal/toolprune, /admin/tool-usage).

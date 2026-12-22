@@ -34,7 +34,7 @@ var corsPreflightHeaders = "Authorization, Content-Type, Accept, anthropic-versi
 	"anthropic-dangerous-direct-browser-access, x-api-key, x-opencode-session, x-opencode-request"
 
 // corsExposedHeaders lets browser SDKs read the headers we set on responses.
-const corsExposedHeaders = "X-Request-Id, X-Ezllm-Client, Retry-After"
+const corsExposedHeaders = "X-Request-Id, X-Ezllm-Call, X-Ezllm-Served-By, X-Ezllm-Attempts, X-Ezllm-Budget, Retry-After"
 
 // corsAllows reports whether origin may be granted access. An empty allowlist
 // means "any origin", which is the default.

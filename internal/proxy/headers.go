@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,6 +50,9 @@ var stripAlways = map[string]bool{
 	// a provider that started reading it would see a client implementation
 	// detail, so it dies here too.
 	"X-Ezllm-Compression": true,
+	// X-Ezllm-App names the calling app for this gateway's ledger; a
+	// provider has no use for it.
+	"X-Ezllm-App": true,
 	// The in-process web bridges' admission secret. A client cannot know it,
 	// but a value it sends is still never repeated to any upstream.
 	"X-Ezllm-Bridge-Secret":     true,
@@ -103,9 +107,34 @@ func copyResponseHeaders(w http.ResponseWriter, resp *http.Response) {
 			canonical == bridgeutil.SlotWaitHeader {
 			continue
 		}
+		// X-Ezllm-* answers speak for THIS gateway (the call id, the hop that
+		// served, the budget left). An upstream, even another ezllm, must not
+		// add to or contradict them.
+		if strings.HasPrefix(canonical, "X-Ezllm-") {
+			continue
+		}
 		for _, v := range vs {
 			w.Header().Add(k, v)
 		}
+	}
+}
+
+// Response headers ezllm itself adds for its own clients (docs/API.md, "ez
+// apps"). The call id is set by the server before dispatch; these two are set
+// at commit, when the serving hop is known.
+const (
+	ServedByHeader = "X-Ezllm-Served-By"
+	AttemptsHeader = "X-Ezllm-Attempts"
+)
+
+// setServedHeaders names the hop that answered and how many upstream calls the
+// request made, counting retries and failover.
+func setServedHeaders(w http.ResponseWriter, rt Route, attempts int) {
+	if rt.Account.Namespace != "" && rt.Model != "" {
+		w.Header().Set(ServedByHeader, rt.Account.Namespace+"/"+rt.Model)
+	}
+	if attempts > 0 {
+		w.Header().Set(AttemptsHeader, strconv.Itoa(attempts))
 	}
 }
 

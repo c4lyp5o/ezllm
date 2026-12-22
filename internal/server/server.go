@@ -321,6 +321,12 @@ func (s *Server) routes() {
 	// Public price catalog (infer token): current/historical rates per
 	// account+model, versioned by effective_from.
 	s.mux.HandleFunc("GET /v1/prices", s.inferAuthed(s.handleCurrentPrices))
+	// The ez apps' integration (ezclient.go): handshake, model cards, and
+	// the cost of a call or a session, each scoped to the calling key.
+	s.mux.HandleFunc("GET /v1/ezllm", s.inferAuthed(s.handleEzInfo))
+	s.mux.HandleFunc("GET /v1/ezllm/models", s.inferAuthed(s.handleEzModels))
+	s.mux.HandleFunc("GET /v1/ezllm/calls/{id}", s.inferAuthed(s.handleEzCall))
+	s.mux.HandleFunc("GET /v1/ezllm/sessions/{id...}", s.inferAuthed(s.handleEzSession))
 	s.mux.HandleFunc("POST /v1/chat/completions", s.inferAuthed(s.inference(provider.SurfaceChat)))
 	s.mux.HandleFunc("POST /v1/messages", s.inferAuthed(s.inference(provider.SurfaceAnthropic)))
 	s.mux.HandleFunc("POST /v1/messages/count_tokens", s.inferAuthed(s.countTokens))
@@ -729,6 +735,7 @@ func maxOutputTokens(m map[string]any) int64 {
 // body: read -> resolve -> swap model -> forward -> ledger.
 func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r = startCall(w, r)
 		lease := s.admit(w, r)
 		if lease == nil {
 			return
@@ -807,8 +814,9 @@ func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 						return
 					}
 				} else if !ok {
-					writeErr(w, http.StatusTooManyRequests, "rate_limited",
-						fmt.Sprintf("token budget cannot cover max_tokens=%d for %q", n, client))
+					writeErrExtra(w, http.StatusTooManyRequests, "rate_limited",
+						fmt.Sprintf("token budget cannot cover max_tokens=%d for %q", n, client),
+						map[string]any{"reason": reasonTokenCap})
 					return
 				} else if id != 0 {
 					reservation = id
@@ -831,7 +839,7 @@ func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 		routes, err := s.resolver.ResolveCandidates(r.Context(), requested, surface, client)
 		if err != nil {
 			writeResolveErr(w, err)
-			s.ledger(store.Call{
+			s.ledgerFor(r, store.Call{
 				TS: start, Client: client, IP: cip, Surface: store2surface(surface), Alias: requested,
 				Model: requested, Status: errorStatus(err), Err: truncateLedgerErr(err.Error()),
 				// Compression never ran (the request died at resolution), but
@@ -947,7 +955,7 @@ func (s *Server) inferenceMultipart(w http.ResponseWriter, r *http.Request, surf
 	routes, err := s.resolver.ResolveCandidates(r.Context(), requested, surface, client)
 	if err != nil {
 		writeResolveErr(w, err)
-		s.ledger(store.Call{
+		s.ledgerFor(r, store.Call{
 			TS: start, Client: client, IP: cip, Surface: store2surface(surface),
 			Alias: requested, Model: requested, Status: errorStatus(err), Err: truncateLedgerErr(err.Error()),
 		})
@@ -1405,12 +1413,15 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, token stri
 	// Per-key token budget. Checked before any upstream work, so an
 	// exhausted key costs one indexed lookup and zero provider calls.
 	if s.db != nil {
+		var tokens store.ClientBudget
 		if budget, berr := s.db.ClientBudgetStatus(r.Context(), name); berr == nil {
+			tokens = budget
 			if budget.Limit > 0 && budget.Used >= budget.Limit {
 				s.noteBudgetReached(name, budget)
 				writeErrExtra(w, http.StatusTooManyRequests, "rate_limited",
 					fmt.Sprintf("token budget reached (%d of %d tokens this %s)", budget.Used, budget.Limit, budget.Window),
-					map[string]any{"limit": budget.Limit, "used": budget.Used, "window": budget.Window})
+					map[string]any{"limit": budget.Limit, "used": budget.Used, "window": budget.Window,
+						"reason": reasonTokenCap})
 				return r, false
 			}
 		} else if !errors.Is(berr, store.ErrNotFound) {
@@ -1418,9 +1429,11 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, token stri
 			writeErr(w, http.StatusServiceUnavailable, "budget_unavailable", "usage meter unavailable")
 			return r, false
 		}
-		if !s.admitSpend(w, r, name) {
+		spend, ok := s.admitSpend(w, r, name)
+		if !ok {
 			return r, false
 		}
+		setBudgetHeader(w, tokens, spend)
 	}
 	ctx := proxy.WithCaller(r.Context(), "client:"+store.HashToken(token))
 	ctx = context.WithValue(ctx, rolesKey{}, roles)
@@ -1678,7 +1691,7 @@ func (s *Server) resolveServiceRequestModel(w http.ResponseWriter, r *http.Reque
 		msg := fmt.Sprintf("%s has no default model configured — bind one in Services or include a model in the request", surface)
 		writeErrExtra(w, http.StatusBadRequest, "service_not_configured", msg,
 			map[string]any{"service": string(surface), "configure": "/services"})
-		s.ledger(store.Call{
+		s.ledgerFor(r, store.Call{
 			TS: started, Client: client, IP: ip, Surface: store2surface(surface),
 			Status: http.StatusBadRequest, Err: msg,
 		})

@@ -203,8 +203,7 @@ func (r *Runner) resume(ctx context.Context, pt *parkedTurn, req Request, sink f
 				map[string]any{"type": "inputText", "text": "the client returned no result for this call"}}}, nil)
 			continue
 		}
-		pt.c.conn.reply(rpcID, map[string]any{"success": true, "contentItems": []any{
-			map[string]any{"type": "inputText", "text": text}}}, nil)
+		pt.c.conn.reply(rpcID, map[string]any{"success": true, "contentItems": toolContent(text, req.toolParts[callID])}, nil)
 	}
 
 	res, park, err := r.segment(ctx, pt.c, st)
@@ -225,6 +224,23 @@ func (r *Runner) resume(ctx context.Context, pt *parkedTurn, req Request, sink f
 	}
 	pt.c.dispose()
 	return res, nil
+}
+
+// toolContent is one tool result as the app-server's content items: its text,
+// or its parts in order when it carries pictures.
+func toolContent(text string, parts []UserInput) []any {
+	if len(parts) == 0 {
+		return []any{map[string]any{"type": "inputText", "text": text}}
+	}
+	items := make([]any, 0, len(parts))
+	for _, p := range parts {
+		if p.Type == "image" {
+			items = append(items, map[string]any{"type": "inputImage", "imageUrl": p.URL})
+			continue
+		}
+		items = append(items, map[string]any{"type": "inputText", "text": p.Text})
+	}
+	return items
 }
 
 // Shutdown reaps every parked child and stops their hold timers; a turn that

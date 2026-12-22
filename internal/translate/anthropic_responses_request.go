@@ -22,13 +22,13 @@ import (
 // and image blocks (sent as input_image, from a data: URI or the source url).
 func AnthropicToResponses(body []byte, upstreamModel string) ([]byte, error) {
 	var req AnthropicRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := unmarshalExact(body, &req); err != nil {
 		return nil, fmt.Errorf("unmarshal anthropic request: %w", err)
 	}
 
 	out := responsesWireRequest{
 		Model:           upstreamModel,
-		MaxOutputTokens: req.MaxTokens,
+		MaxOutputTokens: responsesOutputLimit(req.MaxTokens),
 		Temperature:     req.Temperature,
 		TopP:            req.TopP,
 		Stream:          req.Stream,
@@ -75,6 +75,9 @@ func anthropicUserItems(content any) []responsesInputItem {
 	}
 	var out []responsesInputItem
 	var text string
+	// Pictures from tool results, after every result: the calls of one turn
+	// are answered together before anything else is said.
+	var pictures []responsesInputItem
 	flush := func() {
 		if text != "" {
 			out = append(out, newResponsesTextItem("user", text))
@@ -89,13 +92,21 @@ func anthropicUserItems(content any) []responsesInputItem {
 		switch block["type"] {
 		case "tool_result":
 			flush()
+			result, images := toolResult(block["content"])
 			out = append(out, responsesInputItem{
 				kind:   itemFunctionOutput,
 				callID: blockString(block, "tool_use_id"),
-				output: markToolError(flattenText(block["content"]), block["is_error"] == true),
+				output: markToolError(result, block["is_error"] == true),
 			})
-		case "text":
-			if t, ok := block["text"].(string); ok {
+			for _, url := range images {
+				pictures = append(pictures, newResponsesImageItem(url))
+			}
+		case "text", "document":
+			t, ok := block["text"].(string)
+			if block["type"] == "document" {
+				t, ok = documentText(block), true
+			}
+			if ok {
 				if text != "" {
 					text += "\n"
 				}
@@ -113,7 +124,7 @@ func anthropicUserItems(content any) []responsesInputItem {
 		}
 	}
 	flush()
-	return out
+	return append(out, pictures...)
 }
 
 // anthropicAssistantItems: text → one assistant item; each tool_use → a

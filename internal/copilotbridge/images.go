@@ -27,6 +27,12 @@ type ImageAttachment struct {
 	DisplayName string `json:"displayName"`
 }
 
+// hopLimit is content another provider may take: the code makes a combo try its
+// next hop, where invalid_request ends the request.
+func hopLimit(format string, args ...any) error {
+	return Unsupported{Code: "chat_content_unsupported", Msg: fmt.Sprintf(format, args...)}
+}
+
 // contentWithImages returns the text twice: marked, with a line where each image
 // was, for the flattened transcript; and plain, as written, for a native turn,
 // whose images travel as the message's own attachments.
@@ -57,12 +63,15 @@ func contentWithImages(raw json.RawMessage, attachments *[]ImageAttachment, tota
 			written.WriteString(part.Text)
 		case "image_url":
 			if len(*attachments) >= maxImages {
-				return "", "", fmt.Errorf("at most %d image attachments are supported", maxImages)
+				return "", "", hopLimit("at most %d image attachments are supported", maxImages)
 			}
 			if part.ImageURL.Detail != "" && part.ImageURL.Detail != "auto" {
-				return "", "", fmt.Errorf("image detail must be auto: the CLI controls image processing")
+				return "", "", hopLimit("image detail must be auto: the CLI controls image processing")
 			}
 			mime, data, ok := strings.Cut(part.ImageURL.URL, ",")
+			if !ok && !strings.HasPrefix(mime, "data:") {
+				return "", "", hopLimit("image_url must be an inline base64 PNG or JPEG data URL; remote URLs and file paths are not supported")
+			}
 			if !ok {
 				return "", "", fmt.Errorf("image_url must be an inline base64 PNG or JPEG data URL")
 			}
@@ -75,34 +84,34 @@ func contentWithImages(raw json.RawMessage, attachments *[]ImageAttachment, tota
 				format = "jpeg"
 				mime = "image/jpeg"
 			default:
-				return "", "", fmt.Errorf("image_url must be an inline base64 PNG or JPEG data URL; remote URLs and file paths are not supported")
+				return "", "", hopLimit("image_url must be an inline base64 PNG or JPEG data URL; remote URLs and file paths are not supported")
 			}
 			if len(data) > base64.StdEncoding.EncodedLen(maxImageBytes) {
-				return "", "", fmt.Errorf("image attachment exceeds 4 MiB")
+				return "", "", hopLimit("image attachment exceeds 4 MiB")
 			}
 			decoded, err := base64.StdEncoding.Strict().DecodeString(data)
 			if err != nil || len(decoded) == 0 {
 				return "", "", fmt.Errorf("image attachment has invalid base64 data")
 			}
 			if len(decoded) > maxImageBytes {
-				return "", "", fmt.Errorf("image attachment exceeds 4 MiB")
+				return "", "", hopLimit("image attachment exceeds 4 MiB")
 			}
 			if len(decoded) > maxTotalImageBytes-*total {
-				return "", "", fmt.Errorf("image attachments exceed 8 MiB total")
+				return "", "", hopLimit("image attachments exceed 8 MiB total")
 			}
 			cfg, actual, err := image.DecodeConfig(bytes.NewReader(decoded))
 			if err != nil || actual != format {
 				return "", "", fmt.Errorf("image bytes do not match a valid PNG or JPEG header")
 			}
 			if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
-				return "", "", fmt.Errorf("image attachment exceeds 20 million pixels")
+				return "", "", hopLimit("image attachment exceeds 20 million pixels")
 			}
 			*total += len(decoded)
 			name := fmt.Sprintf("image-%d.%s", len(*attachments)+1, format)
 			*attachments = append(*attachments, ImageAttachment{Type: "blob", Data: base64.StdEncoding.EncodeToString(decoded), MIMEType: mime, DisplayName: name})
 			fmt.Fprintf(&b, "\n[%s attached]\n", name)
 		default:
-			return "", "", fmt.Errorf("content part %q is not supported by this bridge", part.Type)
+			return "", "", hopLimit("content part %q is not supported by this bridge", part.Type)
 		}
 	}
 	return b.String(), written.String(), nil

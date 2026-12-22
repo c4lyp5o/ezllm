@@ -2,7 +2,89 @@
 
 Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by release; full history via `git log`.
 
-## Unreleased
+## v2.7.0 — Apps that know ezllm
+
+- **Apps can find and use ezllm.** `GET /v1/ezllm` answers a handshake, and
+  `GET /v1/ezllm/models` lists what the key may use with each model's context window,
+  learned effort values, price and whether it is a subscription bridge. ezcode and
+  ezharness use it to send a valid first request instead of learning from refusals.
+- **Every request has an ezllm id.** `X-Ezllm-Call` is on every inference answer, errors
+  included, and the ledger keeps it. `X-Ezllm-Served-By` and `X-Ezllm-Attempts` say which
+  model answered after failover. `GET /v1/ezllm/calls/{id}` and
+  `GET /v1/ezllm/sessions/{id}` return what one request or one `X-Ezllm-Session` cost,
+  to the key that made them only.
+- **Apps can see their budget.** A key with a cap gets `X-Ezllm-Budget` with what is
+  left, and a cap refusal says `reason: spend_cap_reached` or `token_cap_reached`.
+- **Apps are named in the ledger.** `X-Ezllm-App` lands in the new `app` column and in
+  the request detail, next to the call id. A provider never sees it, and a provider's own
+  `X-Ezllm-*` headers no longer reach the client. Schema 41.
+- **A provider's context window is set in its edit form.** It was only settable through
+  the API. Exporting and importing the configuration carries it.
+- **Starting is safer.** A saved timezone such as `+08:00` no longer stops the next start,
+  and neither does a `config.yaml` provider that hangs. `config.yaml` adds providers that
+  are missing and no longer overwrites dashboard edits. A lost master key file is named
+  instead of replaced, and `ezllm token create` refuses a folder without a database.
+  `retry.retries: 0` turns retries off, as documented; it used to mean 3.
+- **`EZLLM_CORS_ORIGINS` works.** The dashboard said to set it, but nothing read it, so any
+  website could call `/v1`. A browser SDK's own headers no longer block its calls.
+- **Clearer refusals.** A database that cannot answer is a `503`, not an invalid key, and an
+  endpoint ezllm does not have is a JSON `404` that names it. An answer broken off by an
+  internal error no longer looks complete.
+- **An ezllm key no longer reaches a provider.** A Gemini app sends its key as
+  `x-goog-api-key`, and ezllm passed that header on with the request. If you used one,
+  replace its key.
+- **Pictures fit the context window.** The size check counted a picture's base64 as text, so
+  one screenshot could be refused as too long. A request that is too long, or that no
+  provider's API can carry, is now a `400` that says so, not a `502`: ezcode, ezharness and
+  Claude Code can shorten the chat and go on.
+- **A provider's bad moment stays its own.** One that hangs no longer stops every model and
+  price refresh or the hourly warnings, and one that briefly lists no models keeps its models, forced APIs and test
+  results.
+- **Translation loses less.** A picture a tool returned (a screenshot Claude Code read)
+  reaches models on the OpenAI APIs, long number ids in tool calls are no longer rounded,
+  and a PDF such a model cannot read leaves a note. Gemini apps may use Google's
+  `system_instruction` spelling; it used to be ignored.
+- **Refusals say when to retry.** A rate limit or an allowed-hours rule sets `Retry-After`,
+  and a combo or provider you turned off is a `404`, which apps do not retry. A
+  `responses_models` pattern no longer catches a provider's embedding and image models.
+- **Headers stay on their side.** A provider's CORS and HSTS headers no longer reach your
+  apps, which made browsers refuse answers, and Java apps work with HTTP/2 providers.
+- **Subscription bridges fail honestly.** A chat that is too long or a request Claude
+  refuses is a `400` your app can act on; it was a `502`, which sent the same request again
+  and rested a healthy login. A model, picture, tool schema or effort one bridge cannot take
+  now moves a combo to its next provider instead of ending the request.
+- **Bridges keep more and hold less.** ChatGPT sees the pictures a tool returned, and
+  Antigravity accepts tool history from other models. A CLI whose output cannot be read no
+  longer holds its slot, for good on the Claude bridge.
+- **Bridge CLIs see less of your server.** The start checks for Claude and Copilot no longer
+  get `EZLLM_MASTER_KEY` or provider keys, and Copilot runs in its own empty folder, not `/tmp`.
+- **The dashboard says what happened.** A refused change shows the server's reason and keeps
+  it on screen, and a chat reply that ends without text says so. Copy buttons in Chat and
+  Combos work on a plain `http://` address.
+- **The dashboard saves what it shows.** A cookie or key pasted for one provider type is no
+  longer saved with another, a request budget shows its real window, and dates are your own
+  day. A compression profile an app key uses is shown as used, and deleting it says why
+  it can't.
+- **The Codex sandbox opens less.** A CLI installed in a folder such as `~/bin` opened your
+  whole home folder to Codex for reading, and the `codex exec` fallback ran outside the
+  sandbox. Both are closed, and custom certificates (`SSL_CERT_FILE`) are now readable in it.
+- **Start checks end on time.** A bridge CLI that hangs no longer holds the start, "Not logged
+  in" is no longer read as logged in, and one odd model id no longer hides Copilot's list.
+- **Compression keeps what matters.** RTK kept none of the failing lines of some compilers and
+  test runners. Code blocks inside longer code blocks, YAML and Python indentation and
+  half-sentences are left alone, and Headroom no longer turns `<` into `\u003c`.
+- **Gemini and Claude web answer straight.** Gemini could mix two drafts into one answer. An
+  empty answer is an error, an outage is no longer reported as a dead cookie, a refused
+  session is opened again, and requests with an empty tool list are accepted.
+- **Chat shows answers as written.** `snake_case` names, `2 * 3 * 4`, code blocks inside code
+  blocks and lists that go on after a code block were garbled.
+- **The dashboard shows the current thing.** A count could stop on an old number, and a report
+  that failed could show another time range's rows. With reduced motion a switch that was on
+  looked off. A late answer no longer replaces a newer one in Explain and the bell.
+- **Stats counts thinking once.** The token breakdown added reasoning on top of the output it
+  is part of, and left out cache writes. The Dashboard's breakdown includes them too.
+- **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and
+  the live feed ends when its session is revoked or expires.
 
 ## v2.6.1 — Bridge login check and ledger fixes
 

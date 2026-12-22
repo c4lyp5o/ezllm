@@ -22,18 +22,32 @@ import (
 // ClientAllowsModel is the per-key model allowlist. Empty = every model.
 // Patterns are comma-separated exact ids or globs (`deepseek/*`, `gpt-5*`).
 func (d *DB) ClientAllowsModel(ctx context.Context, name, model string) (bool, error) {
+	allows, err := d.ClientModelFilter(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	return allows(model), nil
+}
+
+// ClientModelFilter reads the key's allowlist once and returns its matcher,
+// for callers that test a whole catalog (the ez apps' model cards).
+func (d *DB) ClientModelFilter(ctx context.Context, name string) (func(model string) bool, error) {
 	var patterns string
 	err := d.r.QueryRowContext(ctx,
 		`SELECT allowed_models FROM client_tokens WHERE name = ? AND enabled = 1`, name).Scan(&patterns)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
-		return false, fmt.Errorf("client allowlist: %w", err)
+		return nil, fmt.Errorf("client allowlist: %w", err)
 	}
+	return func(model string) bool { return allowlistMatches(patterns, model) }, nil
+}
+
+func allowlistMatches(patterns, model string) bool {
 	patterns = strings.TrimSpace(patterns)
 	if patterns == "" {
-		return true, nil
+		return true
 	}
 	for _, raw := range strings.Split(patterns, ",") {
 		p := strings.TrimSpace(raw)
@@ -41,18 +55,18 @@ func (d *DB) ClientAllowsModel(ctx context.Context, name, model string) (bool, e
 			continue
 		}
 		if p == "*" || p == model {
-			return true, nil
+			return true
 		}
 		if ok, _ := path.Match(p, model); ok {
-			return true, nil
+			return true
 		}
 		// path.Match's `*` does not cross `/`; a namespace prefix is the
 		// common case (`deepseek/*`) and should match the whole model id.
 		if strings.HasSuffix(p, "*") && strings.HasPrefix(model, strings.TrimSuffix(p, "*")) {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // ReserveClientBudget admits a request by reserving its max output tokens

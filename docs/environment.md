@@ -33,6 +33,7 @@ Bridges stay off until you [turn one on](bridge-setup.md).
 | `EZLLM_DATA_DIR` | `data_dir` in `config.yaml`; image: `/data` | The data folder |
 | `EZLLM_USAGE_TZ` | the saved setting, then `usage_timezone`, then UTC | The only timezone ezllm uses: report days, rule windows, API key budgets and date-only expiries, daily schedules, log times. An unknown name stops the start. `TZ` is ignored |
 | `TRUSTED_PROXIES` | `private` | Reverse proxies in front of ezllm: IPs, CIDRs or `private` (10/8, 172.16/12, 192.168/16, 127/8, ::1, fc00::/7), comma-separated, or `none`. ezllm reads `X-Forwarded-For` only from these, for the sign-in limit and the usage log's caller address. `EZLLM_TRUSTED_PROXIES` is the same setting and wins when both are set. A malformed value stops the start |
+| `EZLLM_CORS_ORIGINS` | any site | Which websites may call `/v1` from a browser: origins such as `https://app.example.com`, comma-separated. Anything else stops the start. Apps outside a browser are not affected |
 | `EZLLM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. An unknown value logs a warning and uses `info` |
 | `EZLLM_LOG_FORMAT` | `console` | `console`, or `json` for one object per line ([logging](logging.md)) |
 | `EZLLM_LOG_COLOR` | `auto` | `auto` (colour only in a terminal), `always` or `never` |

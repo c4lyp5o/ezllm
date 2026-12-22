@@ -2,6 +2,7 @@ package copilotbridge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -194,11 +195,15 @@ func ParseRequest(body []byte) (Request, error) {
 	for _, m := range in.Messages {
 		before := len(req.Attachments)
 		text, plain, err := contentWithImages(m.Content, &req.Attachments, &imageBytes)
+		var limit Unsupported
+		if errors.As(err, &limit) {
+			return Request{}, limit
+		}
 		if err != nil {
 			return Request{}, Unsupported{Code: "invalid_request", Msg: err.Error()}
 		}
 		if len(req.Attachments) != before && strings.ToLower(strings.TrimSpace(m.Role)) != "user" {
-			return Request{}, Unsupported{Code: "invalid_request", Msg: "image attachments are supported only in user messages"}
+			return Request{}, Unsupported{Code: "chat_content_unsupported", Msg: "image attachments are supported only in user messages"}
 		}
 		switch strings.ToLower(strings.TrimSpace(m.Role)) {
 		case "system", "developer":

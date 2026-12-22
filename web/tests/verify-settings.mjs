@@ -97,6 +97,7 @@ try {
   await page.getByText('1 to create, 1 to update, 1 unchanged').waitFor();
   check('import shows the plan first, without unchanged rows', imports.length === 1 && imports[0].dry && await page.getByText('created turned off: add a key, then turn it on').count() === 1 && await page.getByText('retries', { exact: true }).count() === 0, imports);
   if (process.env.SHOTS_DIR) { await page.waitForTimeout(800); await page.getByText('Import configuration', { exact: true }).locator('xpath=ancestor::section').screenshot({ path: `${process.env.SHOTS_DIR}/import-plan.png` }); }
+  check('the same file, edited, can be chosen again', (await page.getByLabel('Export file to import').evaluate((el) => el.value)) === '');
   await page.getByLabel('Show unchanged').check();
   check('unchanged rows on request', await page.getByText('retries', { exact: true }).count() === 1);
   await page.getByRole('button', { name: 'Apply import', exact: true }).click();

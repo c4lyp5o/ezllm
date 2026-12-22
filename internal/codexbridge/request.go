@@ -41,6 +41,9 @@ type Request struct {
 	// ToolResults are the trailing tool messages, by tool_call_id: present
 	// when this request continues a turn that stopped on tool calls.
 	ToolResults map[string]string
+	// toolParts holds the results that carry pictures, in order: a resumed turn
+	// sends these, as the text alone would lose the picture without a word.
+	toolParts map[string][]UserInput
 
 	// OutputSchema constrains the final message (response_format json_schema →
 	// turn/start outputSchema, stage 3).
@@ -296,7 +299,7 @@ func ParseRequest(body []byte) (Request, error) {
 	if turns[len(turns)-1].Role == "tool" {
 		req.ToolResults = map[string]string{}
 		for i := len(turns) - 1; i >= 0 && turns[i].Role == "tool"; i-- {
-			text, _, err := contentText(turns[i].Content)
+			text, images, err := contentText(turns[i].Content)
 			if err != nil {
 				return Request{}, err
 			}
@@ -304,6 +307,16 @@ func ParseRequest(body []byte) (Request, error) {
 				return Request{}, Unsupported{Code: "invalid_request", Msg: "a tool message needs tool_call_id"}
 			}
 			req.ToolResults[turns[i].ToolCallID] = text
+			if len(images) > 0 {
+				parts, err := nativeUserInput(turns[i].Content)
+				if err != nil {
+					return Request{}, err
+				}
+				if req.toolParts == nil {
+					req.toolParts = map[string][]UserInput{}
+				}
+				req.toolParts[turns[i].ToolCallID] = parts
+			}
 		}
 	}
 

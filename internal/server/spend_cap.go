@@ -25,7 +25,8 @@ type spendEntry struct {
 // admitSpend refuses a key that has reached its USD spend cap with 429, the
 // same shape as the token budget. On a store failure it answers 503 rather
 // than letting a capped key through. It reports whether the request may go on.
-func (s *Server) admitSpend(w http.ResponseWriter, r *http.Request, name string) bool {
+// It also returns the spend it judged, for the X-Ezllm-Budget header.
+func (s *Server) admitSpend(w http.ResponseWriter, r *http.Request, name string) (store.ClientSpend, bool) {
 	now := time.Now()
 	var spend store.ClientSpend
 	if e, ok := s.spendCache.Load(name); ok && now.Sub(e.(spendEntry).at) < spendCacheTTL {
@@ -34,24 +35,32 @@ func (s *Server) admitSpend(w http.ResponseWriter, r *http.Request, name string)
 		var err error
 		spend, err = s.db.ClientSpendStatus(r.Context(), name)
 		if errors.Is(err, store.ErrNotFound) {
-			return true
+			return store.ClientSpend{}, true
 		}
 		if err != nil {
 			slog.Warn("client spend check failed", "client", name, "err", err)
 			writeErr(w, http.StatusServiceUnavailable, "budget_unavailable", "usage meter unavailable")
-			return false
+			return store.ClientSpend{}, false
 		}
 		s.spendCache.Store(name, spendEntry{at: now, spend: spend})
 	}
 	if spend.Limit <= 0 || spend.Spent < spend.Limit {
-		return true
+		return spend, true
 	}
 	s.noteSpendCapReached(name, spend)
 	writeErrExtra(w, http.StatusTooManyRequests, "rate_limited",
 		fmt.Sprintf("spend cap reached ($%.2f of $%.2f this %s)", spend.Spent, spend.Limit, spend.Window),
-		map[string]any{"limit_usd": spend.Limit, "spent_usd": spend.Spent, "window": spend.Window})
-	return false
+		map[string]any{"limit_usd": spend.Limit, "spent_usd": spend.Spent, "window": spend.Window,
+			"reason": reasonSpendCap})
+	return spend, false
 }
+
+// Refusal reasons a client can branch on without reading the message: a cap of
+// this key, not a provider's rate limit, so retrying will not help.
+const (
+	reasonSpendCap = "spend_cap_reached"
+	reasonTokenCap = "token_cap_reached"
+)
 
 // forgetSpend drops a client's cached spend, so a changed cap applies on the
 // next request instead of after spendCacheTTL.

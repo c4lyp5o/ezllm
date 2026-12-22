@@ -83,3 +83,18 @@ func webBridgeHasImage(msgs []struct {
 	}
 	return false
 }
+
+// webBridgeWantsTools and webBridgeWantsFormat read the two fields the web
+// protocols cannot carry. An empty tools list and the text format ask for
+// nothing, and many clients send them on every request.
+func webBridgeWantsTools(tools any) bool {
+	list, isList := tools.([]any)
+	return tools != nil && (!isList || len(list) > 0)
+}
+
+func webBridgeWantsFormat(format any) bool {
+	if m, ok := format.(map[string]any); ok && (m["type"] == "text" || len(m) == 0) {
+		return false
+	}
+	return format != nil
+}

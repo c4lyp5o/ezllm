@@ -12,8 +12,8 @@ const dir = await mkdtemp(join(tmpdir(), 'ezllm-logic-'));
 try {
   const entry = join(dir, 'entry.ts');
   await writeFile(entry, `
-    export { safeHref, fmtMoney } from ${JSON.stringify(join(src, 'utils/lib.ts'))};
-    export { globMatch, keyState } from ${JSON.stringify(join(src, 'utils/connect.ts'))};
+    export { safeHref, fmtMoney, fmtDuration, localDay } from ${JSON.stringify(join(src, 'utils/lib.ts'))};
+    export { globMatch, keyState, expiryDay } from ${JSON.stringify(join(src, 'utils/connect.ts'))};
     export { buildBuildings, niceCeil, scaleCeiling, rulerTicks, share, floorsOf, windowMix, planRows, placeSigns, signLine, MAX_FLOORS } from ${JSON.stringify(join(src, 'utils/city.ts'))};
     export { looksBinary, fenceFor } from ${JSON.stringify(join(src, 'utils/chatlog.ts'))};
     export { effectiveText, settingError } from ${JSON.stringify(join(src, 'utils/settings.ts'))};
@@ -25,6 +25,10 @@ try {
     export { parkedFor, secondsLeft, splitParks } from ${JSON.stringify(join(src, 'utils/cooldowns.ts'))};
     export { csvField, toCSV } from ${JSON.stringify(join(src, 'utils/export.ts'))};
     export { filterPalette, PALETTE_ITEMS } from ${JSON.stringify(join(src, 'components/CommandPalette.tsx'))};
+    export { draftFromPreset, freshDraft, PRESETS } from ${JSON.stringify(join(src, 'utils/compression.ts'))};
+    export { createElement } from ${JSON.stringify(join(src, '../node_modules/react/index.js'))};
+    export { renderToStaticMarkup } from ${JSON.stringify(join(src, '../node_modules/react-dom/cjs/react-dom-server-legacy.browser.development.js'))};
+    export { Markdown } from ${JSON.stringify(join(src, 'components/markdown.tsx'))};
   `);
   const out = join(dir, 'bundle.mjs');
   await build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error', jsx: 'automatic' });
@@ -210,6 +214,17 @@ try {
   assert.equal(m.plainReason(undefined), '');
   assert.equal(m.apiLabel('chat'), 'Chat Completions');
 
+  // Durations round once; days are this browser's, not the UTC ones.
+  assert.equal(m.fmtDuration(119_600), '2m0s');
+  assert.equal(m.fmtDuration(59_970), '1m0s');
+  assert.equal(m.fmtDuration(59_900), '59.9s');
+  assert.equal(m.fmtDuration(61_000), '1m1s');
+  process.env.TZ = 'America/New_York';
+  assert.equal(m.localDay(new Date('2026-12-23T01:00:00Z')), '2026-12-22');
+  assert.equal(m.expiryDay({ expires_at: '2027-01-01T04:59:59Z' }), '2026-12-31', 'the end of December 31 in New York');
+  assert.equal(m.expiryDay({ expires_at: '' }), '');
+  delete process.env.TZ;
+
   // An extra is in use only when it would change a request or serve one.
   const none = { profiles: [], combos: [], tokens: [], rules: [], services: [] };
   assert.deepEqual(m.extraStates(none), { compression: false, rules: false, services: false, chat: null, neighbourhood: null });
@@ -241,6 +256,42 @@ try {
   assert.equal(m.requestIdText({ slot_wait_ms: 0 }), 'none: subscription bridges have no provider id', 'a live row: the slot wait marks a bridge');
   assert.equal(m.requestIdText({ bridge: false, slot_wait_ms: null, err: 'proxy: all combo endpoints are in five-minute cooldown' }), 'none: no provider answered');
   assert.equal(m.requestIdText({ bridge: false }), 'none sent by the provider');
+
+  // Markdown in chat answers.
+  {
+    const html = (text) => m.renderToStaticMarkup(m.createElement(m.Markdown, { text })).replace(/ class="[^"]*"/g, '');
+    assert.ok(html('set max_output_tokens and __init__x').includes('set max_output_tokens and __init__x'), 'underscores inside a word stay');
+    assert.ok(html('2 * 3 * 4').includes('2 * 3 * 4'), 'a spaced asterisk is a times sign');
+    assert.ok(html('_a_ *b* **c** __d__ (_e_)').includes('<em>a</em> <em>b</em> <strong>c</strong> <strong>d</strong> (<em>e</em>)'), 'real emphasis still marks');
+    assert.ok(html('snake_case then **bold**').includes('snake_case then <strong>bold</strong>'), 'text after a skipped mark is still read');
+    const nested = html('````md\n# Title\n```sh\nls\n```\nend\n````\nafter');
+    assert.equal(nested.split('<pre>').length, 2, 'a longer fence holds a shorter one');
+    assert.ok(nested.includes('```sh\nls\n```\nend</code>'), nested);
+    assert.ok(html('~~~\n```\n~~~\nx').includes('<code>```</code>'), 'a tilde fence is a fence');
+    assert.ok(html('```js\nopen').includes('<code>open</code>'), 'an unfinished fence is still code');
+    const list = html('1. one\n\n```\nx\n```\n\n2. two\n3. three');
+    assert.ok(/<ol start="1">/.test(list) && /<ol start="2">/.test(list), 'a list goes on counting after a code block');
+    assert.ok(html('##### Small').includes('<div>Small</div>'), 'five hashes are a heading');
+  }
+
+  // Compression starting points: the name follows the choice, unless typed.
+  {
+    const by = (key) => m.PRESETS.find((p) => p.key === key);
+    const first = m.draftFromPreset(by('safe'), m.freshDraft());
+    assert.equal(first.name, 'safe-default');
+    assert.equal(m.draftFromPreset(by('agent'), first).name, 'agent-output');
+    assert.equal(m.draftFromPreset(by('agent'), { ...first, name: 'mine' }).name, 'mine');
+  }
+
+  // A provider whose calls carry no tokens (images, speech) is working, not quiet.
+  {
+    const one = (calls, errors) => m.buildBuildings([{ id: 1, name: 'Pics', namespace: 'pics', kind: 'x', enabled: true, keys: [{ id: 1, label: '', hint: 'h', enabled: true }] }],
+      { groups: [{ k: 'pics', tin: 0, tout: 0, calls, errors }] }, 5)[0];
+    assert.equal(one(40, 1).health, 'serving');
+    assert.equal(m.signLine(one(40, 1), String), '40 calls');
+    assert.equal(one(2, 2).health, 'quiet', 'only failures, too few to judge');
+    assert.equal(one(0, 0).health, 'quiet');
+  }
 
   console.log('Dashboard logic: links, globs, key state, buildings, attachments, settings text, countdowns, CSV, the palette, Get started, the plain words and the extras hold.');
 } finally { await rm(dir, { recursive: true, force: true }); }

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -26,9 +27,25 @@ var loginRateLimiter = struct {
 	attempts map[string]*loginBucket
 }{attempts: map[string]*loginBucket{}}
 
+// loginSource is what the sign-in limiter counts: an IPv4 address, or the /64
+// an IPv6 address is in. One IPv6 host owns a whole /64, so counting single
+// addresses gave it endless guesses and let it fill the source table.
+func loginSource(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return ip
+	}
+	p, err := a.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
 // reserveLogin atomically accounts for attempts in progress as well as failures.
 // Expired, idle sources are swept before the bounded source table fills.
 func reserveLogin(ip string) (func(failed, succeeded bool), bool) {
+	ip = loginSource(ip)
 	loginRateLimiter.mu.Lock()
 	defer loginRateLimiter.mu.Unlock()
 	now := time.Now()

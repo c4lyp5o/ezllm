@@ -1,6 +1,7 @@
 // Connect-page logic: what an API key's state is, how a model allowlist matches,
 // expiry presets, create-form validation and the paste-ready client recipes.
 // Kept out of the component so the list, the editors and the tests agree.
+import { localDay } from './lib';
 import type { TokenInfo } from './tokens';
 
 // ── allowlist matching ──────────────────────────────────────────────────────
@@ -54,6 +55,12 @@ export function expiryTime(t: Pick<TokenInfo, 'expires_at'>): number | null {
   const ms = Date.parse(t.expires_at);
   return Number.isNaN(ms) ? null : ms;
 }
+/** The day a key expires, as the date picker and the lists show it. The server
+ *  stores the moment in UTC, whose own date is a day late west of Greenwich. */
+export function expiryDay(t: Pick<TokenInfo, 'expires_at'>): string {
+  const ms = expiryTime(t);
+  return ms == null ? '' : localDay(new Date(ms));
+}
 export const daysLeft = (ms: number, now = Date.now()) => Math.ceil((ms - now) / DAY);
 
 /** One status per key, worst first. `used` is the tokens spent inside the key's budget window. */
@@ -81,8 +88,7 @@ export const EXPIRY_PRESETS = [
 /** A preset as the date-picker value (YYYY-MM-DD, local). Never = empty. */
 export function presetDate(days: number, now = new Date()): string {
   if (days <= 0) return '';
-  const d = new Date(now.getTime() + days * DAY);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localDay(new Date(now.getTime() + days * DAY));
 }
 
 /** "Expires in 30 days" for a date-picker value, counted in calendar days from

@@ -120,60 +120,31 @@ type proseSegment struct {
 // whole content rather than guess where it ended).
 func segmentProse(content string) ([]proseSegment, bool) {
 	var segs []proseSegment
-	var prose strings.Builder
-	inFence := false
-	var fence strings.Builder
-	fenceLines := 0
-
-	flushProse := func() {
-		if prose.Len() > 0 {
-			segs = append(segs, proseSegment{text: prose.String()})
-			prose.Reset()
+	var cur strings.Builder
+	flush := func(inside bool) {
+		if cur.Len() > 0 {
+			segs = append(segs, proseSegment{text: cur.String(), inside: inside})
+			cur.Reset()
 		}
 	}
-
-	lines := strings.Split(content, "\n")
-	for i, ln := range lines {
-		last := i == len(lines)-1
-		// The separator that follows this line, if any.
-		sep := "\n"
-		if last {
-			sep = ""
-		}
-		trimmed := strings.TrimSpace(ln)
-		isMarker := strings.HasPrefix(trimmed, "```")
-
-		if inFence {
-			fence.WriteString(ln)
-			fence.WriteString(sep)
-			fenceLines++
-			if isMarker {
-				// Fence closes on this marker line.
-				flushProse()
-				segs = append(segs, proseSegment{text: fence.String(), inside: true})
-				fence.Reset()
-				fenceLines = 0
-				inFence = false
-			}
-			continue
-		}
-		if isMarker {
+	var state fenceState
+	for _, ln := range strings.SplitAfter(content, "\n") {
+		wasOpen := state.open()
+		inside, closed := state.next(ln)
+		if inside && !wasOpen {
 			// A fence opens: any pending prose becomes its own segment first so
 			// the fence stays a contiguous verbatim block.
-			flushProse()
-			inFence = true
-			fence.WriteString(ln)
-			fence.WriteString(sep)
-			fenceLines++
-			continue
+			flush(false)
 		}
-		prose.WriteString(ln)
-		prose.WriteString(sep)
+		cur.WriteString(ln)
+		if closed {
+			flush(true)
+		}
 	}
-	if inFence {
+	if state.open() {
 		return nil, false // unclosed fence
 	}
-	flushProse()
+	flush(false)
 	return segs, true
 }
 

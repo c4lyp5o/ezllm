@@ -171,7 +171,8 @@ func (s *Server) validate(ctx context.Context, req Request) error {
 			continue
 		}
 		if req.Effort != "" && len(m.Efforts) > 0 && !slices.Contains(m.Efforts, req.Effort) {
-			return &NativeError{Status: 400, Type: "invalid_request_error", Code: "invalid_request",
+			// A limit of this hop's model: a combo's next hop may take it.
+			return &NativeError{Status: 400, Type: "invalid_request_error", Code: "chat_parameter_unsupported",
 				Message: "codex-bridge: " + req.Model + " does not offer reasoning_effort " + req.Effort +
 					" (offers " + strings.Join(m.Efforts, ", ") + ")"}
 		}

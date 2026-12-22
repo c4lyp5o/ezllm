@@ -505,6 +505,12 @@ func EncodeMessagesRequest(ir *RequestIR, upstreamModel string) ([]byte, error) 
 		}
 		add(role, blocks)
 	}
+	// A chat request may be one system message and nothing else; the Messages
+	// wire needs a user message, so the last instruction becomes it.
+	if n := len(out.System); len(out.Messages) == 0 && n > 0 {
+		add(RoleUser, out.System[n-1:])
+		out.System = out.System[:n-1]
+	}
 	placeCacheBreakpoints(&out)
 
 	for _, t := range ir.Tools {
@@ -535,6 +541,11 @@ func EncodeMessagesRequest(ir *RequestIR, upstreamModel string) ([]byte, error) 
 		if out.ToolChoice.Type != ToolChoiceNone {
 			out.ToolChoice.DisableParallelToolUse = true
 		}
+	}
+	// Chat allows a temperature up to 2, the Messages wire up to 1.
+	if out.Temperature != nil && *out.Temperature > 1 {
+		one := 1.0
+		out.Temperature = &one
 	}
 	if cm, ok := parseClaudeModel(upstreamModel); ok {
 		if cm.rejectsSampling() {

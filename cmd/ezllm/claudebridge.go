@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/c4lyp5o/ezllm/internal/bridgeutil"
 	"github.com/c4lyp5o/ezllm/internal/claudebridge"
 	"github.com/c4lyp5o/ezllm/internal/server"
 )
@@ -165,7 +166,9 @@ func assertLoopback(addr string) error {
 // can still serve, and the per-request behaviour is exercised by the live proof.
 func claudeCLICheck(ctx context.Context, bin string) (version, drift string) {
 	vctx, vcancel := context.WithTimeout(ctx, claudeCheckTimeout)
-	out, err := exec.CommandContext(vctx, bin, "--version").CombinedOutput()
+	vcmd := bridgeutil.CheckCommand(vctx, bin, "--version")
+	vcmd.Env = claudeCheckEnv()
+	out, err := vcmd.CombinedOutput()
 	vcancel()
 	if err != nil {
 		return "unavailable", "cannot run --version"
@@ -177,7 +180,9 @@ func claudeCLICheck(ctx context.Context, bin string) (version, drift string) {
 			return version, "start cancelled"
 		}
 		fctx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
-		out, err := exec.CommandContext(fctx, bin, "-p", f).CombinedOutput()
+		fcmd := bridgeutil.CheckCommand(fctx, bin, "-p", f)
+		fcmd.Env = claudeCheckEnv()
+		out, err := fcmd.CombinedOutput()
 		timedOut := fctx.Err() != nil
 		cancel()
 		if err == nil || timedOut || strings.Contains(string(out), "unknown option '"+f+"'") {
@@ -202,6 +207,23 @@ func claudeLoginCheck(ctx context.Context, bin, dir string) (state, plan string)
 // start's own context cancels them: a stuck CLI cannot hold the start forever.
 const claudeCheckTimeout = 20 * time.Second
 
+// claudeCheckEnv is the environment of every start check: the same allowlist as
+// bridge turns (claudebridge.EnvAllowed). The full process environment would
+// hand the CLI EZLLM_MASTER_KEY and every provider credential for no reason.
+// HOME is inherited, not overridden: the login check reads the operator's real
+// login, unlike per-turn children. It must pass: without it the CLI falls back
+// to the passwd entry, which a container's numeric user lacks, and crashes
+// (uv_os_homedir ENOENT) before it reads the login.
+func claudeCheckEnv() []string {
+	env := make([]string, 0, 16)
+	for _, kv := range os.Environ() {
+		if key, _, ok := strings.Cut(kv, "="); ok && (key == "HOME" || claudebridge.EnvAllowed(key)) {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // claudeLoginCheckOn: on macOS the CLI keeps its login in the Keychain, so there
 // is no file to look for and the CLI's own answer decides. It exits non-zero
 // when it is logged out.
@@ -215,21 +237,8 @@ func claudeLoginCheckOn(ctx context.Context, goos, bin, dir string) (state, plan
 	}
 	actx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(actx, bin, "auth", "status")
-	// Same env allowlist as bridge turns (claudebridge.EnvAllowed): the
-	// probe runs the same binary, and the full process environment would
-	// hand it EZLLM_MASTER_KEY and every provider credential for no reason.
-	// HOME is inherited, not overridden: the probe checks the operator's real
-	// login in dir, unlike per-turn children. It must pass: without it the CLI
-	// falls back to the passwd entry, which a container's numeric user lacks,
-	// and crashes (uv_os_homedir ENOENT) before it reads the login.
-	env := make([]string, 0, 16)
-	for _, kv := range os.Environ() {
-		if key, _, ok := strings.Cut(kv, "="); ok && (key == "HOME" || claudebridge.EnvAllowed(key)) {
-			env = append(env, kv)
-		}
-	}
-	cmd.Env = append(env, "CLAUDE_CONFIG_DIR="+dir)
+	cmd := bridgeutil.CheckCommand(actx, bin, "auth", "status")
+	cmd.Env = append(claudeCheckEnv(), "CLAUDE_CONFIG_DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil && !(mac && strings.Contains(strings.ToLower(string(out)), `"loggedin": false`)) {
 		return "unverified", "claude auth status failed"

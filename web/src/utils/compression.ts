@@ -184,10 +184,13 @@ export const PRESETS: Preset[] = [
   { key: 'agent', label: 'Agent tool output', hint: 'For coding agents. Cleans up and trims noisy tool results and replaces repeats with pointers.', name: 'agent-output', stages: [{ engine: 'ansi' }, { engine: 'fold' }, { engine: 'rtk' }, { engine: 'jsonmin' }, { engine: 'blobs' }, { engine: 'tool_ref' }] },
   { key: 'prose', label: 'Prose condensation', hint: 'Also shortens normal text. This is the only preset that changes wording.', name: 'prose-condense', stages: [{ engine: 'session_dedup' }, { engine: 'lite' }, { engine: 'caveman', option: 'standard' }] },
 ];
+/** A name someone typed is kept; one that came from another starting point
+ *  follows the new choice. */
 export function draftFromPreset(p: Preset, current: ProfileDraft): ProfileDraft {
+  const name = current.name.trim();
   return {
     ...current,
-    name: current.name.trim() ? current.name : p.name,
+    name: name && !PRESETS.some((x) => x.name === name) ? current.name : p.name,
     stages: p.stages.map((s) => { const st = newStage(s.engine); if (s.option) st.option = s.option; return st; }),
     fresh_tool_output: p.fresh_tool_output ?? 'keep',
   };

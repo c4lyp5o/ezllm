@@ -56,7 +56,7 @@ to hand it back to the tests.
   Rules that cap input tokens count them a little early.
 - A feature that would change the answer in translation, such as an unsupported content
   type, is refused before anything is sent. It costs nothing, and a combo moves to its
-  next model.
+  next model. When there is none left, the answer is `400` and names the feature.
 - Anthropic `thinking` blocks are dropped. ezllm adds no `cache_control`; the provider's
   own prefix caching still works.
 - `reasoning_effort` sent to a Claude model becomes `output_config.effort`. `minimal` and

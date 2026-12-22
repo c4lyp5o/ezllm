@@ -52,6 +52,7 @@ export function CommandPalette() {
   const [active, setActive] = useState(0);
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -70,6 +71,10 @@ export function CommandPalette() {
   }, [open]);
 
   const shown = useMemo(() => filterPalette(PALETTE_ITEMS, query), [query]);
+  // Keep the highlighted row visible while arrowing through the list.
+  useEffect(() => {
+    if (open) list.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+  }, [open, active]);
   const go = (it: PaletteItem | undefined) => {
     if (!it) return;
     setOpen(false);
@@ -94,13 +99,13 @@ export function CommandPalette() {
             else if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
           }} />
         {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox with aria-activedescendant: the input keeps focus and drives the keys */}
-        <ul id="palette-list" role="listbox" className="max-h-80 overflow-y-auto py-1">
+        <ul id="palette-list" ref={list} role="listbox" className="max-h-80 overflow-y-auto py-1">
           {shown.map((it, i) => (
             // biome-ignore lint/a11y/useKeyWithClickEvents: a listbox with aria-activedescendant: the input keeps focus and drives the keys
             // biome-ignore lint/a11y/useFocusableInteractive: a listbox with aria-activedescendant: the input keeps focus and drives the keys
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox with aria-activedescendant: the input keeps focus and drives the keys
             <li key={it.to} id={`palette-${i}`} role="option" aria-selected={i === active}
-              onMouseEnter={() => setActive(i)} onClick={() => go(it)}
+              onMouseMove={() => setActive(i)} onClick={() => go(it)}
               className={cx('flex cursor-pointer items-baseline gap-3 px-4 py-2 text-[13px]', i === active ? 'bg-hover text-ink' : 'text-dim')}>
               <span className="min-w-0 flex-1 truncate">{it.label}</span>
               {it.hint && <span className="truncate text-[12px] text-mute">{it.hint}</span>}

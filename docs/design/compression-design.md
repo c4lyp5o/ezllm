@@ -173,8 +173,9 @@ text for one conversation written in all three shapes.
    `headroom` is the single sanctioned exception: it may rewrite a *whole* pure JSON-array
    payload into the lossless columnar form — never a partial edit, never a drop, pairing
    intact, every value round-tripping (`json.Number`).
-3. **Structural integrity post-compression** — fenced regions (` ``` `) are atomic units:
-   rtk never splits one. An unclosed fence anywhere ⇒ that content is skipped entirely.
+3. **Structural integrity post-compression** — fenced regions (` ``` ` or `~~~`) are atomic
+   units: rtk never splits one. A fence ends at a bare fence of the same mark that is at
+   least as long, so a longer fence can hold a shorter one (`fence.go`). An unclosed fence anywhere ⇒ that content is skipped entirely.
    Any engine failure or integrity miss ⇒ the ORIGINAL body bytes are sent, unchanged.
 4. **`min_compress_ratio` floor** (default 0.05) — if `saved/pre < floor`, the original
    body is sent; `compression_applied=0` with `prompt_tokens_pre` still recorded.
@@ -218,7 +219,8 @@ Applies to `role:"tool"` messages with **string** content only. Line-unit algori
 2. Split into units: plain lines + fenced regions as atomic units; unclosed fence ⇒ skip.
 3. Keep: first `keep_lines` units (head context, default 6), last `keep_lines` units,
    and every unit matching an error signature (`error`, `failed`, `fatal`, `panic`,
-   `exception`, `traceback`, `exit code <non-zero>`, …).
+   `exception`, `traceback`, `exit code <non-zero>`, …). In the log class, lines that
+   start with a file position (`main.go:12:4: …`) count too, up to 20 of them.
 4. Drop the rest of the middle; each contiguous dropped run becomes one marker line
    `[ezllm/rtk: N lines elided]`.
 5. If the result is not strictly smaller, send the original.
@@ -316,6 +318,8 @@ Wire form — marker line + columnar JSON, together the whole content:
   sets, fewer than `min_rows` rows (option, default 4), or a result not strictly smaller
   than the input — the ~85-byte teaching marker is real cost, so small payloads are
   correctly refused rather than "compressed" into something bigger.
+  A row with half of a surrogate pair is skipped as well: Go would replace it.
+- `<`, `>` and `&` are written as they are, not as `\u003c`.
 - Options: `min_rows` (default 4).
 
 ### `lite` — whitespace-only cleanup
@@ -389,7 +393,9 @@ secretly also ran dedup/rtk would make the ledger lie about what compressed the 
 
 Pack shape mirrors the reference format so packs stay portable:
 `{language, category, rules:[{name, pattern, replacement, replacementMap?, flags?,
-context?, category?, minIntensity?, description?}]}`.
+context?, category?, minIntensity?, where?, description?}]}`.
+`where` limits a rule to `sentence_start` or `inside_line`: "I just want to" is filler at
+the start of a sentence only, and spaces at the start of a line are indentation.
 
 - **Load-time validation** (`caveman_rules.go`): every pattern must compile, every rule
   needs `name` + `pattern`, `minIntensity` must be a known level. A bad rule **disables its

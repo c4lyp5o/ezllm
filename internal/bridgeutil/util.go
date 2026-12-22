@@ -2,12 +2,15 @@ package bridgeutil
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
 	"net/http"
+	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // TailBuffer keeps the last lines of a CLI child's stderr for error reports:
@@ -133,4 +136,16 @@ func HelpHasFlag(help, flag string) bool {
 		}
 		i = end
 	}
+}
+
+// CheckCommand is a short CLI run for a start check: ctx ends the whole process
+// group, and a process that keeps the output open cannot hold the start past
+// it. A CLI installed by npm is a launcher whose real program outlives a plain
+// kill, and reading its output would then wait forever.
+func CheckCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	SetProcessGroup(cmd)
+	cmd.Cancel = func() error { KillGroup(cmd); return nil }
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
 }

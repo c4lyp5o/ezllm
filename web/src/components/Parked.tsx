@@ -14,6 +14,7 @@ export function ParkedPill({ items, onUnpark, what, keyCount = 1 }: {
 }) {
   const now = useNow(items.length > 0);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
   if (items.length === 0) return null;
   const { full, partial } = splitParks(items, keyCount);
   const shown = full.length > 0 ? full : partial;
@@ -34,9 +35,10 @@ export function ParkedPill({ items, onUnpark, what, keyCount = 1 }: {
       <button type="button" disabled={busy}
         className={cx('rounded-md px-1.5 py-0.5 text-[12px] text-accent hover:bg-hover hover:underline disabled:opacity-60')}
         title={`Send traffic to ${what} again now. A real failure pauses it again.`}
-        onClick={async (e) => { e.stopPropagation(); setBusy(true); try { await onUnpark(); } finally { setBusy(false); } }}>
+        onClick={async (e) => { e.stopPropagation(); setBusy(true); setFailed(''); try { await onUnpark(); } catch (err) { setFailed(err instanceof Error ? err.message : 'no answer'); } finally { setBusy(false); } }}>
         Resume
       </button>
+      {failed && <span role="alert" className="text-[12px] text-bad">Couldn't resume: {failed}</span>}
     </span>
   );
 }

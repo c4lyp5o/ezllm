@@ -264,13 +264,11 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 
 	var stderrTail bridgeutil.TailBuffer
 	stderrDone := make(chan struct{})
+	// DrainLines, not a Scanner: a scanner stops at its first over-long
+	// line, the pipe fills, and the CLI blocks on stderr holding the slot.
 	go func() {
 		defer close(stderrDone)
-		sc := bufio.NewScanner(stderr)
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for sc.Scan() {
-			stderrTail.Add(sc.Text())
-		}
+		bridgeutil.DrainLines(stderr, &stderrTail)
 	}()
 
 	// The prompt goes in on stdin, never argv: it stays out of ps and off
@@ -422,21 +420,25 @@ func (r *Runner) run(runCtx context.Context, req Request, delta func(string) err
 			<-reaped
 		}
 		waited = true
-	} else {
+	}
+	if final == nil {
+		// The reader has ended, so its verdict is in. After a line over its
+		// limit the CLI still writes to a pipe nobody reads: end it now, not
+		// at the deadline.
+		rerr := <-readErr
+		if rerr != nil {
+			bridgeutil.KillGroup(cmd)
+		}
 		_ = cmd.Wait()
 		waited = true
-	}
-
-	if final == nil {
-		// A line over the reader's limit ends the read early: say so rather
-		// than "exited without a result".
-		select {
-		case rerr := <-readErr:
-			if rerr != nil {
-				return res, &NativeError{Status: 502, Type: "api_error", Code: "native_error",
-					Message: "agy-bridge: the CLI's output is unreadable: " + rerr.Error()}
-			}
-		default:
+		if rerr != nil {
+			return res, &NativeError{Status: 502, Type: "api_error", Code: "native_error",
+				Message: "agy-bridge: the CLI's output is unreadable: " + rerr.Error()}
+		}
+		// The deadline kills the CLI, so its output can end before the loop
+		// above sees the deadline itself.
+		if runCtx.Err() != nil {
+			return res, deadlineErr(runCtx.Err())
 		}
 		code := cmd.ProcessState.ExitCode()
 		return res, &NativeError{Status: 502, Type: "api_error", Code: "native_error",

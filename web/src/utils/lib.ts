@@ -49,9 +49,16 @@ export function fmtDuration(ms: number | null | undefined): string {
   if (ms == null) return '–';
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(s < 10 ? 2 : 1)}s`;
-  const m = Math.floor(s / 60);
-  return `${m}m${Math.round(s % 60)}s`;
+  if (s < 59.95) return `${s.toFixed(s < 10 ? 2 : 1)}s`;
+  const whole = Math.round(s); // rounded once, so 119.6s is 2m0s and never 1m60s
+  return `${Math.floor(whole / 60)}m${whole % 60}s`;
+}
+
+/** A moment as this browser's calendar day, YYYY-MM-DD. toISOString gives the
+ *  UTC day, which is yesterday or tomorrow for part of most people's day. */
+export function localDay(d: Date = new Date()): string {
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 
 export function fmtUptime(s: number): string {

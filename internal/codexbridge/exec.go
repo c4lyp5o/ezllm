@@ -41,8 +41,8 @@ func (r *Runner) runExec(ctx context.Context, req Request, sink func(Delta) erro
 		return Result{}, fmt.Errorf("codex-bridge: cannot create work dir: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	cwd, home := filepath.Join(tmp, "cwd"), filepath.Join(tmp, "home")
-	for _, d := range []string{cwd, home} {
+	cwd, home, tmpdir := filepath.Join(tmp, "cwd"), filepath.Join(tmp, "home"), filepath.Join(tmp, "tmp")
+	for _, d := range []string{cwd, home, tmpdir} {
 		if err := os.Mkdir(d, 0o700); err != nil {
 			return Result{}, fmt.Errorf("codex-bridge: cannot create work dir: %w", err)
 		}
@@ -89,9 +89,15 @@ func (r *Runner) runExec(ctx context.Context, req Request, sink func(Delta) erro
 	}
 	args = append(args, "-")
 
-	cmd := exec.Command(r.Bin, args...)
+	// The fallback child is confined like every other one.
+	bin, env := r.Bin, childEnv(home, r.CodexHome)
+	if r.Sandbox != nil {
+		bin, args = r.Sandbox.wrap(bin, args, tmp, r.CodexHome)
+		env = append(env, "TMPDIR="+tmpdir)
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = cwd
-	cmd.Env = childEnv(home, r.CodexHome)
+	cmd.Env = env
 	cmd.Stdin = strings.NewReader(strings.Join(prompt, "\n\n"))
 	bridgeutil.SetProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,6 +99,72 @@ type geminiGenConfig struct {
 	ThinkingConfig   *struct {
 		IncludeThoughts bool `json:"includeThoughts"`
 	} `json:"thinkingConfig,omitempty"`
+}
+
+// geminiSnake are the field names Google's API takes in either spelling.
+// Google's own REST examples write system_instruction and inline_data; read
+// only as systemInstruction, the instruction vanished without a word.
+var geminiSnake = map[string]string{
+	"system_instruction": "systemInstruction", "tool_config": "toolConfig", "generation_config": "generationConfig",
+	"inline_data": "inlineData", "mime_type": "mimeType", "file_data": "fileData", "file_uri": "fileUri",
+	"function_call": "functionCall", "function_response": "functionResponse",
+	"function_declarations": "functionDeclarations", "parameters_json_schema": "parametersJsonSchema",
+	"google_search": "googleSearch", "google_search_retrieval": "googleSearchRetrieval",
+	"code_execution": "codeExecution", "url_context": "urlContext",
+	"function_calling_config": "functionCallingConfig", "allowed_function_names": "allowedFunctionNames",
+	"top_p": "topP", "max_output_tokens": "maxOutputTokens", "stop_sequences": "stopSequences",
+	"candidate_count": "candidateCount", "presence_penalty": "presencePenalty", "frequency_penalty": "frequencyPenalty",
+	"response_mime_type": "responseMimeType", "response_schema": "responseSchema", "response_json_schema": "responseJsonSchema",
+	"thinking_config": "thinkingConfig", "include_thoughts": "includeThoughts",
+	"generate_content_request": "generateContentRequest",
+}
+
+// geminiOpaque hold the caller's own data, whose keys are not Google's.
+var geminiOpaque = map[string]bool{"args": true, "response": true, "parameters": true,
+	"parametersJsonSchema": true, "responseSchema": true, "responseJsonSchema": true}
+
+// geminiCamelKeys rewrites Google's snake_case field names to camelCase. A
+// body without any comes back as it is.
+func geminiCamelKeys(raw []byte) []byte {
+	found := false
+	for snake := range geminiSnake {
+		if bytes.Contains(raw, []byte(`"`+snake+`"`)) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return raw
+	}
+	var walk func(json.RawMessage) json.RawMessage
+	walk = func(v json.RawMessage) json.RawMessage {
+		var obj map[string]json.RawMessage
+		var arr []json.RawMessage
+		switch t := bytes.TrimSpace(v); {
+		case len(t) > 0 && t[0] == '{' && json.Unmarshal(t, &obj) == nil:
+			out := make(map[string]json.RawMessage, len(obj))
+			for k, x := range obj {
+				if camel, ok := geminiSnake[k]; ok {
+					if _, both := obj[camel]; both {
+						continue
+					}
+					k = camel
+				}
+				if !geminiOpaque[k] {
+					x = walk(x)
+				}
+				out[k] = x
+			}
+			v, _ = json.Marshal(out)
+		case len(t) > 0 && t[0] == '[' && json.Unmarshal(t, &arr) == nil:
+			for i := range arr {
+				arr[i] = walk(arr[i])
+			}
+			v, _ = json.Marshal(arr)
+		}
+		return v
+	}
+	return walk(raw)
 }
 
 // errGeminiUnsupported marks a request ezllm cannot carry to another provider.
@@ -375,8 +442,12 @@ func geminiUsage(u map[string]any) map[string]any {
 	if d, ok := u["prompt_tokens_details"].(map[string]any); ok && num(d, "cached_tokens") > 0 {
 		out["cachedContentTokenCount"] = num(d, "cached_tokens")
 	}
+	// Chat counts reasoning inside completion_tokens; Gemini counts thoughts
+	// apart from the answer, and apps add the two up.
 	if d, ok := u["completion_tokens_details"].(map[string]any); ok && num(d, "reasoning_tokens") > 0 {
-		out["thoughtsTokenCount"] = num(d, "reasoning_tokens")
+		thoughts := min(num(d, "reasoning_tokens"), num(u, "completion_tokens"))
+		out["thoughtsTokenCount"] = thoughts
+		out["candidatesTokenCount"] = num(u, "completion_tokens") - thoughts
 	}
 	return out
 }
@@ -575,7 +646,7 @@ func (g *geminiStream) chunk(data []byte) []map[string]any {
 	}
 	if len(c.Error) > 0 {
 		g.failed = true
-		return []map[string]any{{"error": c.Error}}
+		return []map[string]any{geminiError(http.StatusBadGateway, data)}
 	}
 	if c.ID != "" {
 		g.id = c.ID

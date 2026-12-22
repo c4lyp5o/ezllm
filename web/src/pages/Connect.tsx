@@ -23,7 +23,7 @@ import {
   type KeyTest, type TokenCreated, type TokenInfo, type V1Model,
 } from '../utils/tokens';
 import {
-  EXPIRY_PRESETS, RECIPES, ROLES, allowedModels, curlRequest, expiryReadout, expiryTime, hasKeyErrors, keyState, metricsCurl, presetDate,
+  EXPIRY_PRESETS, RECIPES, ROLES, allowedModels, curlRequest, expiryDay, expiryReadout, expiryTime, hasKeyErrors, keyState, metricsCurl, presetDate,
   prometheusScrape, recipe, sortRoles, splitPatterns, validateKey,
   type KeyDraft, type RecipeKey, type Role,
 } from '../utils/connect';
@@ -58,9 +58,6 @@ function FieldRow({ label, value, mono = true }: { label: string; value: string;
   );
 }
 
-// The Policy modal's date-picker value for a key's stored RFC3339 expiry.
-const expiryDate = (t: TokenInfo) => (t.expires_at ? t.expires_at.slice(0, 10) : '');
-
 // ── allowed-models editor (shared by create and policy) ─────────────────────
 // A comma-separated list of ids or globs, with a live readout of what it lets
 // through, so a typo'd glob shows up as "matches nothing" before it is saved.
@@ -84,7 +81,7 @@ function AllowlistField({ id, value, onChange, ids }: { id: string; value: strin
           : ids.length === 0
             ? 'Separate model IDs or patterns with commas. They\'re checked before a combo is expanded.'
             : matched.length === 0
-              ? <span className="text-warn">Doesn't match any of the {nfmt(ids.length)} models available right now. Check the spelling. A * doesn't match across a "/".</span>
+              ? <span className="text-warn">Doesn't match any of the {nfmt(ids.length)} models available right now. Check the spelling. A * in the middle of a pattern stops at a "/"; one at the end doesn't.</span>
               : <>Matches {nfmt(matched.length)} of {nfmt(ids.length)} available models: <span className="font-mono text-dim">{matched.slice(0, 5).join(', ')}{matched.length > 5 ? `, and ${nfmt(matched.length - 5)} more` : ''}</span></>}
       </p>
     </div>
@@ -348,7 +345,7 @@ function PolicyModal({ target, ids, onClose, onSaved }: {
   useLayoutEffect(() => {
     if (!target) return;
     setProfile(target.compression_profile_id ?? null);
-    setCap(target.cap_tokens); setUsd(target.cap_usd > 0 ? target.cap_usd.toFixed(2) : ''); setWindow(target.cap_window || 'monthly'); setModels(target.allowed_models || ''); setExpiry(expiryDate(target));
+    setCap(target.cap_tokens); setUsd(target.cap_usd > 0 ? target.cap_usd.toFixed(2) : ''); setWindow(target.cap_window || 'monthly'); setModels(target.allowed_models || ''); setExpiry(expiryDay(target));
     setRoles(sortRoles(target.roles));
     setBusy(false); setErr('');
   }, [target]);
@@ -357,7 +354,7 @@ function PolicyModal({ target, ids, onClose, onSaved }: {
   const usdValue = usd.trim() === '' ? 0 : Number(usd);
   const usdError = !Number.isFinite(usdValue) || usdValue < 0 ? 'A dollar amount, 0 or more.' : undefined;
   const profileChanged = !!target && profile !== (target.compression_profile_id ?? null);
-  const dirty = !!target && (rolesChanged || profileChanged || cap !== target.cap_tokens || usdValue !== (target.cap_usd || 0) || window !== (target.cap_window || 'monthly') || models.trim() !== (target.allowed_models || '').trim() || expiry !== expiryDate(target));
+  const dirty = !!target && (rolesChanged || profileChanged || cap !== target.cap_tokens || usdValue !== (target.cap_usd || 0) || window !== (target.cap_window || 'monthly') || models.trim() !== (target.allowed_models || '').trim() || expiry !== expiryDay(target));
   const infer = roles.includes('infer');
 
   const save = async () => {
@@ -371,7 +368,7 @@ function PolicyModal({ target, ids, onClose, onSaved }: {
         cap_tokens: cap, cap_usd: usdValue, cap_window: window, allowed_models: models.trim(),
         // The picker shows only the date; resending an untouched one would be
         // re-read as end of the server's local day and move the deadline.
-        ...(expiry !== expiryDate(target) ? { expires_at: expiry } : {}),
+        ...(expiry !== expiryDay(target) ? { expires_at: expiry } : {}),
         ...(profileChanged ? { compression_profile_id: profile } : {}),
       });
       onSaved(updated);
@@ -689,14 +686,14 @@ export default function Connect() {
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="truncate text-[13px] font-semibold">{t.name}</span>
                             <Chip tone={t.roles.includes('admin') ? 'accent' : 'neutral'}>{t.roles.join(' · ')}</Chip>
-                            <Chip tone={st.tone} title={exp ? `expires ${t.expires_at.slice(0, 10)}` : undefined}>{st.label}</Chip>
+                            <Chip tone={st.tone} title={exp ? `expires ${expiryDay(t)}` : undefined}>{st.label}</Chip>
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[12px] text-mute">
                             <Mono>{t.hint}</Mono>
                             <span title={t.last_used_at ? new Date(t.last_used_at).toLocaleString() : undefined}>
                               {t.last_used_at ? `used ${relTime(t.last_used_at)}` : 'never used'}
                             </span>
-                            {exp != null && st.key !== 'expired' && st.key !== 'expiring' && <span>expires {t.expires_at.slice(0, 10)}</span>}
+                            {exp != null && st.key !== 'expired' && st.key !== 'expiring' && <span>expires {expiryDay(t)}</span>}
                             {t.allowed_models && <span className="max-w-[16rem] truncate" title={t.allowed_models}>models: {t.allowed_models}</span>}
                           </div>
                         </div>

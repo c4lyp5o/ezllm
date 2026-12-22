@@ -130,9 +130,15 @@ func runTokenCreate(args []string, out io.Writer) error {
 	if strings.TrimSpace(*name) == "" {
 		return errors.New("token create: --name is required")
 	}
+	// Opening a missing database creates it: a wrong folder got a new empty one
+	// and a key that no running ezllm knows.
+	dbPath := filepath.Join(*dataDir, "ezllm.sqlite")
+	if _, err := os.Stat(dbPath); err != nil {
+		return fmt.Errorf("token create: no ezllm database in %s: name the folder with --data-dir, or start ezllm there once first: %w", *dataDir, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(*dataDir, "ezllm.sqlite")})
+	db, err := store.Open(ctx, store.Options{Path: dbPath})
 	if err != nil {
 		return err
 	}

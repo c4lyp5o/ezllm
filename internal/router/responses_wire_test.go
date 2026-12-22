@@ -125,3 +125,18 @@ func TestResponsesWireMarksAnthropicNotResponses(t *testing.T) {
 		}
 	}
 }
+
+// A family pattern names chat models. An embedding request to the same
+// provider has no Responses shape and keeps its own wire.
+func TestResponsesWireLeavesServicesAlone(t *testing.T) {
+	r := New(newFake()).WithResponsesModels([]string{"initech/.*"})
+	for _, s := range []provider.Surface{provider.SurfaceEmbeddings, provider.SurfaceImagesGen, provider.SurfaceRerank} {
+		rt, err := r.Resolve(context.Background(), "initech/gpt-6-luna", s, "test")
+		if err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+		if rt.ResponsesWire || rt.EffectiveWire() != s {
+			t.Errorf("%s is dialed on %s", s, rt.EffectiveWire())
+		}
+	}
+}

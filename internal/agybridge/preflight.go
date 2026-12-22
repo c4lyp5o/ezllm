@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -49,7 +48,7 @@ func RunPreflight(ctx context.Context, bin, home string) (Preflight, error) {
 	run := func(args ...string) (string, error) {
 		c, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(c, bin, args...)
+		cmd := bridgeutil.CheckCommand(c, bin, args...)
 		cmd.Env = childEnv(home)
 		cmd.Dir = home
 		out, err := cmd.CombinedOutput()
@@ -84,7 +83,7 @@ func RunPreflight(ctx context.Context, bin, home string) (Preflight, error) {
 	}
 	p.Models = ParseModels(out)
 	if len(p.Models) == 0 {
-		return p, fmt.Errorf("agy bridge: agy models listed nothing for this login: %s", strings.TrimSpace(out))
+		return p, fmt.Errorf("agy bridge: agy models listed nothing for this login: %s", strings.TrimSpace(urlPattern.ReplaceAllString(out, "[link withheld]")))
 	}
 	return p, nil
 }

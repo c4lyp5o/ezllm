@@ -110,6 +110,13 @@ export class AuthError extends Error {
   constructor(status: 401 | 403, msg: string) { super(msg); this.status = status; }
 }
 
+/** A refusal in the server's own words: a proxy that rewrites the address gets
+ *  "cross-origin request refused", which no change of role would fix. */
+export function forbidden(body: unknown): AuthError {
+  const said = (body as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return new AuthError(403, typeof said === 'string' && said ? said : 'this token lacks the admin role');
+}
+
 function parseOpenAIError(body: unknown, status: number): ApiErrorDetail {
   const o = (body ?? {}) as Record<string, any>;
   const e = (o.error ?? {}) as Record<string, any>;
@@ -154,7 +161,7 @@ export async function apiFetch<T = unknown>(path: string, init: RequestInit = {}
     window.location.reload();
     throw new AuthError(401, 'invalid token');
   }
-  if (res.status === 403) throw new AuthError(403, 'this token lacks the admin role');
+  if (res.status === 403) throw forbidden(parsed);
   if (!res.ok) throw new ApiError(parseOpenAIError(parsed, res.status));
   return parsed as T;
 }
@@ -195,7 +202,7 @@ export async function postKeyTestStream<T>(
   const contentType = res.headers.get('Content-Type') ?? '';
   const ndjson = contentType.includes('x-ndjson');
 
-  if (res.status === 403) throw new AuthError(403, 'this token lacks the admin role');
+  if (res.status === 403) throw forbidden(await res.json().catch(() => undefined));
   if (!res.ok && !ndjson) {
     // Non-streamed failure (auth, 404, …): same parsing as apiFetch.
     const text = await res.text();
@@ -407,6 +414,9 @@ export type Account = {
    *  "60s"). 0 / absent = unlimited. Enforced by the proxy before dispatch, so
    *  a spent account is SKIPPED and the combo fails over. */
   rate_limit?: number; rate_window?: string | null;
+  /** Context window the operator declared for this provider's models; 0 =
+   *  unknown. Longer requests skip the provider; ez apps read it. */
+  max_context_tokens?: number;
   keys: KeyRow[];
   quota?: QuotaSnapshot | null;
   models_count?: number;
@@ -431,6 +441,9 @@ export type RecentCall = {
   failed_request_ids?: string;
   /** Served by a subscription bridge, which has no provider request id. */
   bridge?: boolean;
+  /** ezllm's own id for the request (schema v41, the X-Ezllm-Call header) and
+   *  the app that named itself in X-Ezllm-App. Empty on older rows. */
+  call_id?: string; app?: string;
   saved: number; compression: string; applied: boolean; contextPre?: number; contextSaved?: number;
   // alias = the combo name (or "ns/model" for a direct route); err = the
   // verbatim ledger err column, with the leading `[<cause>]` marker when the
@@ -459,6 +472,7 @@ export type FeedRow = {
   /** Subscription-bridge wait for a CLI slot, inside total_ms (schema v37). */
   slotWaitMs?: number;
   upstream_request_id?: string; failed_request_ids?: string; bridge?: boolean;
+  call_id?: string; app?: string;
   tin: number; tout: number; cread?: number; cwrite?: number; reasoning?: number; saved: number;
   /** What a REJECTED rewrite would have saved. Non-zero while `applied` is
    *  false is the proof the pipeline ran and declined (usually the minimum
@@ -495,6 +509,8 @@ export function normalizeFeedRow(raw: any): FeedRow {
     upstream_request_id: raw.upstream_request_id ? String(raw.upstream_request_id) : undefined,
     failed_request_ids: raw.failed_request_ids ? String(raw.failed_request_ids) : undefined,
     bridge: typeof raw.bridge === 'boolean' ? raw.bridge : undefined,
+    call_id: raw.call_id ? String(raw.call_id) : undefined,
+    app: raw.app ? String(raw.app) : undefined,
     tin: num(raw.tin ?? raw.tokens_in), tout: num(raw.tout ?? raw.tokens_out),
     cread: num(raw.cread ?? raw.tokens_cached_read),
     cwrite: num(raw.cwrite ?? raw.tokens_cached_write),

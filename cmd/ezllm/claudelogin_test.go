@@ -65,3 +65,15 @@ echo '{'; echo '  "loggedIn": true'; echo '}'
 		t.Fatalf("state = %q (%s), want logged-in", got, plan)
 	}
 }
+
+// The version and flag checks run the same CLI, so they hide the same secrets.
+func TestClaudeCLICheckHidesTheMasterKey(t *testing.T) {
+	t.Setenv("EZLLM_MASTER_KEY", "secret")
+	bin := filepath.Join(t.TempDir(), "claude")
+	writeExec(t, bin, `[ -z "$EZLLM_MASTER_KEY" ] || { echo "unknown option '$2'"; exit 1; }
+[ "$1" = --version ] && { echo 2.1.306; exit 0; }
+exit 1`)
+	if v, drift := claudeCLICheck(context.Background(), bin); v != "2.1.306" || drift != "" {
+		t.Fatalf("version = %q drift = %q: the CLI saw the master key", v, drift)
+	}
+}

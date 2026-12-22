@@ -19,12 +19,15 @@ type CallEvent struct {
 	// The provider's own request ids (v40).
 	UpstreamRequestID string `json:"upstream_request_id,omitempty"`
 	FailedRequestIDs  string `json:"failed_request_ids,omitempty"`
-	TokensIn          int64  `json:"tokens_in"`
-	TokensOut         int64  `json:"tokens_out"`
-	CachedRead        int64  `json:"tokens_cached_read"`
-	CachedWrite       int64  `json:"tokens_cached_write"`
-	Reasoning         int64  `json:"reasoning_tokens"`
-	Saved             int64  `json:"tokens_saved"`
+	// ezllm's own request id and the calling app (v41).
+	CallID      string `json:"call_id,omitempty"`
+	App         string `json:"app,omitempty"`
+	TokensIn    int64  `json:"tokens_in"`
+	TokensOut   int64  `json:"tokens_out"`
+	CachedRead  int64  `json:"tokens_cached_read"`
+	CachedWrite int64  `json:"tokens_cached_write"`
+	Reasoning   int64  `json:"reasoning_tokens"`
+	Saved       int64  `json:"tokens_saved"`
 	// SavedNotional is what a REJECTED rewrite would have saved. It is the only
 	// number that proves the compression pipeline ran and declined, so the feed
 	// can show "held back" instead of a bare 0 that reads as "never ran".
@@ -120,6 +123,8 @@ func EventFromCall(c Call) CallEvent {
 
 		UpstreamRequestID: c.UpstreamRequestID,
 		FailedRequestIDs:  c.FailedRequestIDs,
+		CallID:            c.CallID,
+		App:               c.App,
 	}
 	if c.TTFTms != nil {
 		v := *c.TTFTms

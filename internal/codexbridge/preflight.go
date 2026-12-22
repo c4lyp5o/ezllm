@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -57,7 +56,7 @@ func RunPreflight(ctx context.Context, bin, codexHome string) (Preflight, error)
 	}
 	defer os.RemoveAll(tmp)
 	run := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd := bridgeutil.CheckCommand(ctx, bin, args...)
 		cmd.Dir = tmp
 		cmd.Env = childEnv(tmp, codexHome)
 		out, err := cmd.CombinedOutput()
@@ -108,7 +107,7 @@ func RunPreflight(ctx context.Context, bin, codexHome string) (Preflight, error)
 	}
 	out, err = run("login", "status")
 	p.Login = strings.TrimSpace(firstLine(out))
-	if err != nil || !strings.Contains(strings.ToLower(out), "logged in") {
+	if err != nil || !strings.Contains(strings.ToLower(out), "logged in") || strings.Contains(strings.ToLower(out), "not logged in") {
 		return p, fmt.Errorf("codex bridge: login check failed in %s: %s", codexHome, p.Login)
 	}
 	p.Cache, err = ResolveForkCache(ctx, bin, codexHome, p.Channel, os.Getenv)

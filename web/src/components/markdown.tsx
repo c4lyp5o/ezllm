@@ -5,6 +5,7 @@
 // blank lines separate paragraphs.
 import { Fragment, useState, type ReactNode } from 'react';
 import { safeHref } from '../utils/lib';
+import { copyText } from './ui';
 
 // One alternation, scanned left to right: code wins over emphasis so `**x**`
 // inside backticks stays literal. Kept as a SOURCE string, not a /g RegExp:
@@ -13,6 +14,16 @@ import { safeHref } from '../utils/lib';
 // forever — that is the hang that froze the Chat tab on the first bold reply.
 const INLINE_SRC = '(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(__[^_\\n]+__)|(~~[^~\\n]+~~)|(\\*[^*\\n]+\\*)|(_[^_\\n]+_)|(\\[[^\\]\\n]+\\]\\([^)\\s]+\\))';
 
+// snake_case_name and 2 * 3 * 4 are text, not emphasis: an underscore inside a
+// word never marks, and a mark never has a space on its inner side.
+function isEmphasis(src: string, at: number, tok: string): boolean {
+  const c = tok[0];
+  if (c !== '_' && c !== '*') return true;
+  const inner = tok.slice(tok[1] === c ? 2 : 1, tok[1] === c ? -2 : -1);
+  if (inner !== inner.trim()) return false;
+  return c === '*' || !(/[\p{L}\p{N}_]/u.test(src[at - 1] ?? '') || /[\p{L}\p{N}_]/u.test(src[at + tok.length] ?? ''));
+}
+
 function inline(src: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = new RegExp(INLINE_SRC, 'g'); // fresh scan state per call — never shared
@@ -20,6 +31,7 @@ function inline(src: string, key: string): ReactNode[] {
   let i = 0;
   for (let m = re.exec(src); m !== null; m = re.exec(src)) {
     if (m[0].length === 0) { re.lastIndex++; continue; } // never spin on a zero-length match
+    if (!isEmphasis(src, m.index, m[0])) { re.lastIndex = m.index + 1; continue; } // plain text
     if (m.index > last) out.push(src.slice(last, m.index));
     const tok = m[0];
     const k = `${key}-${i++}`;
@@ -52,8 +64,10 @@ type Block =
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'quote'; text: string }
   | { kind: 'ul'; items: string[] }
-  | { kind: 'ol'; items: string[] }
+  | { kind: 'ol'; start: number; items: string[] }
   | { kind: 'p'; lines: string[] };
+
+const FENCE = /^(`{3,}|~{3,})(.*)$/;
 
 function parse(src: string): Block[] {
   const lines = src.replace(/\r\n/g, '\n').split('\n');
@@ -63,20 +77,21 @@ function parse(src: string): Block[] {
     const line = lines[i];
     if (line.trim() === '') { i++; continue; }
     const trimmed = line.trim();
-    const fence = /^```(\w*)\s*$/.exec(trimmed);
-    // Any line that starts a fence opens a code block — not just the exact
-    // "```lang" shape. A stray "``` json" or "````" line that missed the strict
-    // regex would otherwise fall through to the paragraph branch, match nothing,
-    // leave i unchanged, and spin the outer loop forever.
-    if (trimmed.startsWith('```')) {
+    // Any line that starts a fence opens a code block, whatever follows it. It
+    // ends at a bare fence of the same mark, at least as long: a ```` block can
+    // hold a ``` one.
+    const fence = FENCE.exec(trimmed);
+    if (fence) {
+      const [, mark, info] = fence;
+      const ends = (l: string) => { const f = FENCE.exec(l.trim()); return !!f && f[1][0] === mark[0] && f[1].length >= mark.length && f[2].trim() === ''; };
       const body: string[] = [];
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) body.push(lines[i++]);
+      while (i < lines.length && !ends(lines[i])) body.push(lines[i++]);
       i++; // closing fence (or EOF)
-      blocks.push({ kind: 'code', lang: fence ? fence[1] : '', body: body.join('\n') });
+      blocks.push({ kind: 'code', lang: info.trim(), body: body.join('\n') });
       continue;
     }
-    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
     if (h) { blocks.push({ kind: 'heading', level: h[1].length, text: h[2] }); i++; continue; }
     if (/^\s*>\s?/.test(line)) {
       const q: string[] = [];
@@ -92,14 +107,15 @@ function parse(src: string): Block[] {
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
       const items: string[] = [];
+      const start = Number.parseInt(line.trim(), 10); // a list goes on after a code block or a blank line
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*\d+[.)]\s+/, ''));
-      blocks.push({ kind: 'ol', items });
+      blocks.push({ kind: 'ol', start, items });
       continue;
     }
     const p: string[] = [];
     while (
       i < lines.length && lines[i].trim() !== '' &&
-      !/^```/.test(lines[i].trim()) && !/^(#{1,4})\s+/.test(lines[i]) &&
+      !FENCE.test(lines[i].trim()) && !/^(#{1,6})\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) && !/^\s*[-*+]\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i])
     ) p.push(lines[i++]);
     if (p.length === 0) { i++; continue; } // last-resort progress guarantee: never leave i stuck
@@ -120,11 +136,9 @@ const HEADCLS: Record<number, string> = {
 function CodeCopy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setDone(true);
-      setTimeout(() => setDone(false), 1500);
-    } catch { /* clipboard unavailable: nothing to do */ }
+    if (!(await copyText(text))) return;
+    setDone(true);
+    setTimeout(() => setDone(false), 1500);
   };
   return (
     <button type="button" onClick={() => void copy()} aria-label="Copy code"
@@ -168,7 +182,7 @@ export function Markdown({ text, className }: { text: string; className?: string
             );
           case 'ol':
             return (
-              <ol key={k} className="list-decimal space-y-1 pl-5">
+              <ol key={k} start={b.start} className="list-decimal space-y-1 pl-5">
                 {/* biome-ignore lint/suspicious/noArrayIndexKey: parsed lines of one block, rebuilt whole on every render */}
                 {b.items.map((it, ii) => <li key={`${k}-${ii}`}>{inline(it, `${k}-${ii}`)}</li>)}
               </ol>

@@ -77,7 +77,7 @@ export function buildBuildings(accounts: Account[], usage: UsageResp | null, win
     const tpm = enabled && total ? (total.tin + total.tout) / windowMin : 0;
     const calls = enabled ? total?.calls ?? 0 : 0;
     const errors = enabled ? total?.errors ?? 0 : 0;
-    const state: State = !enabled ? 'off' : usage === null ? 'unknown' : tpm > 0 ? 'live' : 'idle';
+    const state: State = !enabled ? 'off' : usage === null ? 'unknown' : tpm > 0 || calls > errors ? 'live' : 'idle';
     const storm = enabled && usage !== null && isStorm(calls, errors);
     const health: Health = state === 'off' ? 'off' : state === 'unknown' ? 'unknown' : storm ? 'failing' : state === 'live' ? 'serving' : 'quiet';
     return { id: String(a.id), name: a.name, namespace: a.namespace, kind: a.kind, enabled, state, health, tpm, calls, errors, storm, keys };
@@ -196,5 +196,7 @@ export function signLine(b: Building, short: (n: number) => string): string {
   if (b.health === 'unknown') return 'usage unavailable';
   if (b.health === 'failing') return `${Math.round((b.errors / Math.max(1, b.calls)) * 100)}% failing`;
   if (b.health === 'quiet') return 'quiet';
+  // Images and speech count no tokens; their calls are the activity.
+  if (b.tpm <= 0) return `${short(b.calls)} ${b.calls === 1 ? 'call' : 'calls'}`;
   return `${short(Math.round(b.tpm))} tok/min`;
 }

@@ -16,7 +16,9 @@ file in the same commit, or the test fails.
 ## v2.7.0 — 2026-12-22
 
 ezcode and ezharness know when they talk to ezllm. Schema v41: an older build refuses to
-open an upgraded database, so back it up first. No config changes.
+open an upgraded database, so back it up first. `retry.retries: 0`,
+`config.yaml` providers and `EZLLM_CORS_ORIGINS` behave differently: see
+[docs/upgrading.md](docs/upgrading.md).
 
 - **Apps that know ezllm:** `/v1/ezllm` tells an app it is ezllm, `/v1/ezllm/models` gives
   each model's context window, effort levels, bridge flag and price, and
@@ -28,6 +30,8 @@ open an upgraded database, so back it up first. No config changes.
 - **Cap refusals** name their reason: `spend_cap_reached` or `token_cap_reached`.
 - **Dashboard:** request details show the call id and the app, and a provider has a
   **Context window** field.
+- **Fixes** in every part of ezllm: routing, translation, the subscription bridges, compression
+  and the dashboard. [CHANGELOG.md](CHANGELOG.md) lists them.
 
 ## v2.6.1 — 2026-12-22
 

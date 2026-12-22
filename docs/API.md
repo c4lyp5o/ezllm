@@ -1144,7 +1144,8 @@ shape", not output quality; `auto` may only pick tested-ok models.
 
 ezcode and ezharness, and any app that wants to, can find ezllm behind their base URL and use
 what it knows. Every path here is extra: the inference endpoints above do not change, and an app
-that never calls these sees ezllm exactly as before. All of them need an API key with the
+that never calls these sees ezllm exactly as before. To set those two up, see
+[Use ezllm with ezcode and ezharness](ez-apps.md). All of them need an API key with the
 `infer` role and answer only about that key. Design:
 [docs/design/ez-client-integration-design.md](design/ez-client-integration-design.md).
 

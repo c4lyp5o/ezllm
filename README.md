@@ -166,7 +166,8 @@ You should see the model's reply. In your apps, set:
 | OpenAI-compatible | `http://127.0.0.1:20129/v1` | your ezllm key |
 | Anthropic-compatible | `http://127.0.0.1:20129` | your ezllm key |
 
-**Connect** has these ready to paste for common apps.
+**Connect** has these ready to paste for common apps. ezcode and ezharness also take the
+context window, effort levels and cost from ezllm: [set them up](docs/ez-apps.md).
 
 If it fails:
 
@@ -387,6 +388,7 @@ example [v2.2.0](https://github.com/c4lyp5o/ezllm/tree/v2.2.0), or see
 | [docs/glossary.md](docs/glossary.md) | The words the dashboard uses, and their names in the API |
 | [docs/install-binary.md](docs/install-binary.md) | Installing the released binary on Linux, macOS or Windows: start, service, update, go back |
 | [docs/wsl.md](docs/wsl.md) | Bridges on Windows: ezllm in WSL |
+| [docs/ez-apps.md](docs/ez-apps.md) | ezcode and ezharness on ezllm: keys, context window, cost |
 | [docs/API.md](docs/API.md) | Public and admin API reference |
 | [docs/environment.md](docs/environment.md) | Every environment variable and its default |
 | [docs/logging.md](docs/logging.md) | Logs: levels, format, where they go |

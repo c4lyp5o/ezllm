@@ -71,7 +71,8 @@ dashboard, `/healthz` and `/metrics`.
   `spa.go`, `version.go`, `ezclient.go` (the ez apps' handshake, model cards
   and call ids).
 - **Check:** `go test -short -run 'Health|Role|Auth|Metrics|CORS' ./internal/server/`
-- **Docs:** [docs/API.md](docs/API.md), [docs/metrics.md](docs/metrics.md).
+- **Docs:** [docs/API.md](docs/API.md), [docs/metrics.md](docs/metrics.md),
+  [docs/ez-apps.md](docs/ez-apps.md).
 - **Must not break:** `/healthz` returns exactly `status` and `version`
   (`TestHealthIsPublic`). One role opens one surface: a new route picks exactly
   one gate (`roles_test.go` `TestInferenceNeedsTheInferRole`). Nothing renders

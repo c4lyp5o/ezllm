@@ -72,6 +72,14 @@ try {
   await dialog().waitFor({ state: 'detached', timeout: 3000 });
   check('edit: Discard closes without saving', last(/Changed/).length === 0);
 
+  await page.goto(`${t.base}/providers?edit=2`);
+  await dialog().waitFor();
+  await dialog().getByLabel('Context window (tokens)', { exact: true }).fill('128000');
+  await page.locator('#ea-context').press('Enter');
+  await page.waitForTimeout(300);
+  check('edit: the context window saves', last(/^PATCH \/admin\/accounts\/2 .*"max_context_tokens":128000/).length === 1, calls);
+  await dialog().waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
+
   // ── Keys tab ──
   await page.goto(`${t.base}/providers?keys=2`);
   await dialog().waitFor();

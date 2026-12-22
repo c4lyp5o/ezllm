@@ -80,6 +80,8 @@ function RowDetail({ r }: { r: FeedRow }) {
     ['caller address', r.ip || '–'],
     ['provider request id', requestIdText(r)],
     ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
+    ...(r.call_id ? [['ezllm call id', r.call_id] as [string, string]] : []),
+    ...(r.app ? [['app', r.app] as [string, string]] : []),
     ['stream', r.stream ? `yes · first token ${r.ttft_ms ?? '–'} ms` : 'no'],
     ...(r.slotWaitMs != null ? [['bridge slot wait', `${nfmt(r.slotWaitMs)} ms (part of the total)`] as [string, string]] : []),
     ['compression', r.compression ? `${r.compression}${r.applied ? ' (applied)' : ' (no change)'}` : '–'],

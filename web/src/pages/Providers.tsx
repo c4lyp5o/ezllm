@@ -848,6 +848,7 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
   const [managementKey, setManagementKey] = useState('');
   const [rateLimit, setRateLimit] = useState(String(account.rate_limit ?? 0));
   const [rateWindow, setRateWindow] = useState(account.rate_window || '60s');
+  const [maxContext, setMaxContext] = useState(String(account.max_context_tokens ?? 0));
   const [saving, setSaving] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyDirty, setKeyDirty] = useState(false);
@@ -862,14 +863,17 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
   const rateN = rateLimit.trim() === '' ? 0 : Number(rateLimit);
   const delayOk = Number.isInteger(delayN) && delayN >= 0;
   const rateOk = Number.isInteger(rateN) && rateN >= 0;
+  const ctxN = maxContext.trim() === '' ? 0 : Number(maxContext);
+  const ctxOk = Number.isInteger(ctxN) && ctxN >= 0;
 
   const fieldsDirty = name.trim() !== account.name || kind !== account.kind || baseUrl.trim() !== account.base_url
     || (delayOk && delayN !== (account.probe_delay_ms ?? 400)) || notes.trim() !== (account.notes ?? '')
     || (rateOk && rateN !== (account.rate_limit ?? 0))
     || (rateN > 0 && rateWindow !== (account.rate_window || '60s'))
+    || (ctxOk && ctxN !== (account.max_context_tokens ?? 0))
     || managementKey.trim() !== '';
   const busy = saving || keyBusy;
-  const valid = name.trim() !== '' && baseUrl.trim() !== '' && delayOk && rateOk;
+  const valid = name.trim() !== '' && baseUrl.trim() !== '' && delayOk && rateOk && ctxOk;
 
   const save = async () => {
     if (!fieldsDirty || !valid) return;
@@ -882,6 +886,7 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
         // as a real state rather than an omission.
         rate_limit: rateN,
         rate_window: rateN > 0 ? rateWindow : '',
+        max_context_tokens: ctxN,
         ...(managementKey.trim() ? { management_key: managementKey.trim() } : {}),
       });
       onSaved();
@@ -988,6 +993,17 @@ function EditAccountModal({ account, initialTab = 'settings', onClose, onSaved }
               will move on to it instead of failing.
             </p>
           ) : null}
+        </div>
+        <div className="sm:w-1/2">
+          <label className={labelCls} htmlFor="ea-context">Context window (tokens)</label>
+          <input id="ea-context" inputMode="numeric" className={cx(inputCls, 'font-mono tabular-nums', !ctxOk && 'border-bad')}
+            value={maxContext} onChange={(e) => setMaxContext(e.target.value)} />
+          {ctxOk ? (
+            <p className="mt-1 text-[12px] text-mute">
+              The most tokens one request to this provider can hold. Longer requests skip it, and ezcode and
+              ezharness use it to know when to summarise. Leave 0 if you don't know.
+            </p>
+          ) : <p className="mt-1 text-[12px] text-bad">a whole number, 0 or more</p>}
         </div>
         <Advanced id="edit-provider">
           <div className="sm:w-1/2">

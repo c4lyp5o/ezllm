@@ -335,6 +335,8 @@ function CallDetail({ r }: { r: RecentCall }) {
     ['caller address', r.ip || '–'],
     ['provider request id', requestIdText(r)],
     ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
+    ...(r.call_id ? [['ezllm call id', r.call_id] as [string, string]] : []),
+    ...(r.app ? [['app', r.app] as [string, string]] : []),
   ];
   const link = `/requests?${new URLSearchParams({ account: r.account, model: r.model, range: '24h' })}`;
   return (

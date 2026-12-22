@@ -93,8 +93,11 @@ type AccountSummary struct {
 	// provider states it ("5 requests per 1 minute"), not as a token budget:
 	// five calls to five different models spend the same 5/min tier, which no
 	// per-model cap can express.
-	RateLimit        int64  `json:"rate_limit"`
-	RateWindow       string `json:"rate_window"`
+	RateLimit  int64  `json:"rate_limit"`
+	RateWindow string `json:"rate_window"`
+	// MaxContextTokens is the context window the operator declared for this
+	// provider's models; 0 = unknown. The ez apps read it from the model cards.
+	MaxContextTokens int64  `json:"max_context_tokens"`
 	ProbeDelayMS     int    `json:"probe_delay_ms"`
 	Notes            string `json:"notes,omitempty"`
 	ManagementKeySet bool   `json:"management_key_set"`
@@ -152,7 +155,8 @@ SELECT id, name, namespace, kind, base_url, enabled, requires_session_header,
        quota_mode, cap_window, cap_tokens, COALESCE(probe_delay_ms,400),
        COALESCE(rate_limit,0), COALESCE(rate_window,''),
        COALESCE(notes,''), created_at, updated_at, COALESCE(usage_convention,'auto'),
-       COALESCE(management_key_plain,''), COALESCE(catalog_synced_at,'')
+       COALESCE(management_key_plain,''), COALESCE(catalog_synced_at,''),
+       COALESCE(max_context_tokens,0)
 FROM accounts ORDER BY namespace`)
 	if err != nil {
 		return nil, err
@@ -166,7 +170,8 @@ FROM accounts ORDER BY namespace`)
 		if err := rows.Scan(&a.ID, &a.Name, &a.Namespace, &a.Kind, &a.BaseURL, &a.Enabled,
 			&a.RequiresSession, &a.QuotaMode, &a.CapWindow, &a.CapTokens,
 			&a.ProbeDelayMS, &a.RateLimit, &a.RateWindow,
-			&a.Notes, &a.CreatedAt, &a.UpdatedAt, &a.UsageConvention, &managementKey, &a.CatalogSyncedAt); err != nil {
+			&a.Notes, &a.CreatedAt, &a.UpdatedAt, &a.UsageConvention, &managementKey, &a.CatalogSyncedAt,
+			&a.MaxContextTokens); err != nil {
 			return nil, err
 		}
 		a.ManagementKeySet = strings.TrimSpace(managementKey) != ""

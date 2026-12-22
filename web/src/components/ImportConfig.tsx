@@ -48,7 +48,11 @@ export default function ImportConfig({ panel }: { panel: string }) {
         <label className={cx(btn.base, btn.ghost, 'cursor-pointer', busy && 'pointer-events-none opacity-60')}>
           {busy && !plan ? 'Reading…' : 'Choose an export file'}
           <input ref={file} type="file" accept="application/json,.json" className="sr-only" aria-label="Export file to import"
-            onChange={(e) => void choose(e.target.files?.[0])} />
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = ''; // so the same file, edited, can be chosen again
+              void choose(f);
+            }} />
         </label>
         {name && <span className="text-sm text-mute">{name}</span>}
       </div>

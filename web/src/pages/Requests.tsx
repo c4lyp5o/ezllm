@@ -347,7 +347,7 @@ export default function Requests() {
             <tbody>
               {rows.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={11} className="px-4 py-6 text-center text-mute">
+                  <td colSpan={10} className="px-4 py-6 text-center text-mute">
                     No calls match this filter.
                   </td>
                 </tr>
@@ -422,7 +422,7 @@ export default function Requests() {
                 </tr>
                 {isOpen && (
                   <tr className="border-t border-line bg-wash">
-                    <td colSpan={11} className="px-4 py-3"><RowDetail r={r} /></td>
+                    <td colSpan={10} className="px-4 py-3"><RowDetail r={r} /></td>
                   </tr>
                 )}
                 </Fragment>

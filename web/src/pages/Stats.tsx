@@ -562,7 +562,7 @@ function TurnLengths({ range }: { range: RangeKey }) {
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    setErr(null);
+    setErr(null); setData(null); // the last range's turns are not this range's
     turns(range).then((d) => { if (live) setData(d); }).catch((e) => { if (live) setErr(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
   }, [range]);

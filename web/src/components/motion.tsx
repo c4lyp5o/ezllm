@@ -166,7 +166,8 @@ export function CountUp({
   fmt.current = format;
 
   useEffect(() => {
-    if (!tween) { text.set(fmt.current(value)); return; }
+    // jump ends a count still running: its next step would put the old number back.
+    if (!tween) { spring$.jump(value); text.set(fmt.current(value)); return; }
     spring$.set(value);
   }, [value, tween, spring$, text]);
 

@@ -58,13 +58,21 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const loading = useRef(false);
+  const again = useRef(false);
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
-    if (loading.current) return;
+    // Asked while a read is under way (something was just marked read): that
+    // answer may be older than the change, so read once more after it.
+    if (loading.current) { again.current = true; return; }
     loading.current = true;
-    try { const r = await listNotifications(); setItems(r.items); setUnread(r.unread); }
-    catch { /* Keep the last successful reading. */ }
+    try {
+      do {
+        again.current = false;
+        const r = await listNotifications();
+        if (!again.current) { setItems(r.items); setUnread(r.unread); }
+      } while (again.current);
+    } catch { /* Keep the last successful reading. */ }
     finally { loading.current = false; }
   }, []);
 

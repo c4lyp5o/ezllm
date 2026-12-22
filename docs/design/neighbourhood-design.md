@@ -59,7 +59,8 @@ the same city.
 ### Signs
 
 Every building has a sign above its roof: the name, and one number — tokens/min,
-"N% failing", "quiet" or "switched off". Signs are placed front row first and
+"N% failing", "quiet" or "switched off". A provider whose calls carry no tokens
+(images, speech) is serving, and its sign counts the calls. Signs are placed front row first and
 nudged up until none overlap, so a sign is never covered. A failing sign is red.
 
 ### Two modes over the same numbers

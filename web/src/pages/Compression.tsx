@@ -44,16 +44,20 @@ function PreviewPanel({ profile, profileId, blocked }: {
   const [result, setResult] = useState<CompressionPreview | null>(null);
   const [err, setErr] = useState('');
   const gen = useRef(0);
+  // What the result on screen was measured with; anything else is out of date.
+  const inputs = JSON.stringify([profileId, profile && { ...profileBody(profile), name: '', notes: '', enabled: true }, text, kind, kind === 'tool_output' ? tool : '', ignoreFloors]);
+  const [ranWith, setRanWith] = useState('');
 
   const run = async () => {
     const mine = ++gen.current;
+    const ran = inputs;
     setRunning(true); setErr('');
     try {
       const body = profileId !== undefined && !profile
         ? { profile_id: profileId }
         : { profile: { stages: profileBody(profile!).stages, exempt_last_turn: profile!.exempt_last_turn, min_compress_ratio: profile!.min_compress_ratio, auto_trigger_tokens: profile!.auto_trigger_tokens, fresh_tool_output: profile!.fresh_tool_output } };
       const r = await previewCompression({ ...body, text, kind, tool: kind === 'tool_output' ? tool.trim() || 'terminal' : undefined, ignore_floors: ignoreFloors });
-      if (mine === gen.current) setResult(r);
+      if (mine === gen.current) { setResult(r); setRanWith(ran); }
     } catch (e) { if (mine === gen.current) { setErr(errText(e)); setResult(null); } }
     finally { if (mine === gen.current) setRunning(false); }
   };
@@ -95,6 +99,7 @@ function PreviewPanel({ profile, profileId, blocked }: {
             {result.applied
               ? <Chip tone="ok">Would ship shorter</Chip>
               : <Chip tone="warn" title={result.note}>Would ship unchanged</Chip>}
+            {ranWith !== inputs && <span className="text-[12px] text-warn">You changed something since this run. Run it again.</span>}
             <span className="font-mono text-[13px] tabular-nums">
               {nfmt(result.tokens_before)} <span className="text-mute">→</span> {nfmt(result.tokens_after)} tokens
               {result.applied && saved > 0 && <span className="text-ok"> · saves {nfmt(saved)} ({Math.round((saved / Math.max(1, result.tokens_before)) * 100)}%)</span>}

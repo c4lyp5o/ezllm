@@ -65,8 +65,24 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   longer saved with another, a request budget shows its real window, and dates are your own
   day. A compression profile an app key uses is shown as used, and deleting it says why
   it can't.
+- **The Codex sandbox opens less.** A CLI installed in a folder such as `~/bin` opened your
+  whole home folder to Codex for reading, and the `codex exec` fallback ran outside the
+  sandbox. Both are closed, and custom certificates (`SSL_CERT_FILE`) are now readable in it.
+- **Start checks end on time.** A bridge CLI that hangs no longer holds the start, "Not logged
+  in" is no longer read as logged in, and one odd model id no longer hides Copilot's list.
+- **Compression keeps what matters.** RTK kept none of the failing lines of some compilers and
+  test runners. Code blocks inside longer code blocks, YAML and Python indentation and
+  half-sentences are left alone, and Headroom no longer turns `<` into `\u003c`.
+- **Gemini and Claude web answer straight.** Gemini could mix two drafts into one answer. An
+  empty answer is an error, an outage is no longer reported as a dead cookie, a refused
+  session is opened again, and requests with an empty tool list are accepted.
+- **Chat shows answers as written.** `snake_case` names, `2 * 3 * 4`, code blocks inside code
+  blocks and lists that go on after a code block were garbled.
+- **The dashboard shows the current thing.** A count could stop on an old number, and a report
+  that failed could show another time range's rows. With reduced motion a switch that was on
+  looked off. A late answer no longer replaces a newer one in Explain and the bell.
 - **Stats counts thinking once.** The token breakdown added reasoning on top of the output it
-  is part of, and left out cache writes.
+  is part of, and left out cache writes. The Dashboard's breakdown includes them too.
 - **Sign-in.** The attempt limit counts an IPv6 network once, not each of its addresses, and
   the live feed ends when its session is revoked or expires.
 

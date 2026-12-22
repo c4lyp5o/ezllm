@@ -11,7 +11,17 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.7.0**
+**Current: v2.8.0**
+
+## v2.8.0 — 2026-12-23
+
+Find a request by its id. No schema change (still v41). No config changes.
+
+- **Requests:** paste an id into **Request id** to find that request, however old. It takes
+  ezllm's call id, the one ezcode and ezharness print with an error, or a provider's
+  request id. `GET /admin/requests` gains `id`.
+- **Cost of one request:** `/v1/ezllm/calls/{id}` reads that request only, instead of
+  every request of the key.
 
 ## v2.7.0 — 2026-12-22
 

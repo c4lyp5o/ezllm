@@ -89,9 +89,11 @@ To set a spend cap, open **Connect**, choose **Policy** on the key and fill in
 
 An error ends with ezllm's id for the request, such as `(ezllm call c_8f3a…)`.
 
-1. In the dashboard, open **Requests**.
-2. Under **App key**, choose the app's key. Then look for the time of the error.
-3. Click the request. **ezllm call id** shows the same id, next to the provider's own answer.
+1. In the dashboard, open **Analytics**, then **Requests**.
+2. Paste the id into **Request id** and press Enter. You can paste the whole error text.
+
+You should see the request, opened, with the provider's own answer. A request that was tried
+again can have more than one row.
 
 ## Not working?
 

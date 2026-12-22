@@ -20,7 +20,7 @@ try {
     export { summarizeImport, importWrites } from ${JSON.stringify(join(src, 'utils/import.ts'))};
     export { startProgress, defaultTestModel, freeNamespace, isAppKey, START_PRESETS, SUB_PRESETS, bridgeState } from ${JSON.stringify(join(src, 'utils/start.ts'))};
     export { PROVIDER_PRESETS, modelStatus } from ${JSON.stringify(join(src, 'utils/providers.ts'))};
-    export { plainReason, apiLabel, requestIdText } from ${JSON.stringify(join(src, 'utils/words.ts'))};
+    export { plainReason, apiLabel, requestIdText, searchedRequestId } from ${JSON.stringify(join(src, 'utils/words.ts'))};
     export { extraStates, EXTRAS } from ${JSON.stringify(join(src, 'utils/extras.ts'))};
     export { parkedFor, secondsLeft, splitParks } from ${JSON.stringify(join(src, 'utils/cooldowns.ts'))};
     export { csvField, toCSV } from ${JSON.stringify(join(src, 'utils/export.ts'))};
@@ -256,6 +256,9 @@ try {
   assert.equal(m.requestIdText({ slot_wait_ms: 0 }), 'none: subscription bridges have no provider id', 'a live row: the slot wait marks a bridge');
   assert.equal(m.requestIdText({ bridge: false, slot_wait_ms: null, err: 'proxy: all combo endpoints are in five-minute cooldown' }), 'none: no provider answered');
   assert.equal(m.requestIdText({ bridge: false }), 'none sent by the provider');
+  assert.equal(m.searchedRequestId('HTTP 502: no provider (ezllm call c_0123456789abcdef0123)'), 'c_0123456789abcdef0123');
+  assert.equal(m.searchedRequestId('  req_abc123 '), 'req_abc123');
+  assert.equal(m.searchedRequestId('   '), '');
 
   // Markdown in chat answers.
   {

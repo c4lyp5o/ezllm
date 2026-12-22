@@ -59,6 +59,16 @@ func newCallID() string {
 	return "c_" + hex.EncodeToString(b[:])
 }
 
+// isCallID reports whether id has the shape newCallID gives.
+func isCallID(id string) bool {
+	hexPart, ok := strings.CutPrefix(id, "c_")
+	if !ok || len(hexPart) != 20 {
+		return false
+	}
+	_, err := hex.DecodeString(hexPart)
+	return err == nil
+}
+
 // appOf reads X-Ezllm-App. Only printable ASCII is kept; anything else makes
 // the label empty, because the dashboard renders it and the export writes it.
 func appOf(r *http.Request) string {

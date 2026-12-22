@@ -52,3 +52,9 @@ export function requestIdText(r: {
   if ((r.err ?? r.error ?? '').startsWith('proxy:')) return 'none: no provider answered';
   return 'none sent by the provider';
 }
+
+/** The id to search for in what someone pasted: an ezllm call id is taken out of
+ *  the error text around it ("(ezllm call c_…)"); anything else is a provider's id. */
+export function searchedRequestId(text: string): string {
+  return /\bc_[0-9a-f]{20}\b/.exec(text)?.[0] ?? text.trim();
+}

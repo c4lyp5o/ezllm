@@ -12,7 +12,7 @@ import {
   type FeedRow, type RangeKey, type RequestSort, type RequestsResp,
 } from '../utils/api';
 import { CauseChip, CopyButton, SectionLabel, Segmented, btn, cx, inputCls, labelCls } from '../components/ui';
-import { requestIdText } from '../utils/words';
+import { requestIdText, searchedRequestId } from '../utils/words';
 import { Stagger, StaggerItem } from '../components/motion';
 import { ExportButtons } from '../components/ExportButtons';
 import type { Column } from '../utils/export';
@@ -127,7 +127,8 @@ export default function Requests() {
   // shared: ?account= / ?model= / ?alias= (a combo) / ?client= (an API key) are exact ledger names (server-side, so the
   // summary strip covers the filtered set), plus range, sort, limit and the
   // four token bounds. The Dashboard and Analytics click-throughs use the
-  // same parameters.
+  // same parameters. ?id= finds one request and stands alone: it looks through
+  // the whole ledger, so setting any other filter leaves it.
   const [params, setParams] = useSearchParams();
   const [prefRange, setPrefRange] = useRange();
   const account = params.get('account') ?? '';
@@ -148,12 +149,25 @@ export default function Requests() {
   }
   const appliedKey = JSON.stringify(applied);
 
+  const id = params.get('id') ?? '';
+
   const patch = (changes: Record<string, string | undefined>) => setParams((p) => {
     const n = new URLSearchParams(p);
+    if (Object.keys(changes).some((k) => k !== 'sort' && k !== 'limit')) n.delete('id');
     for (const [k, v] of Object.entries(changes)) { if (v == null || v === '') n.delete(k); else n.set(k, v); }
     return n;
   }, { replace: true });
   const setRange = (r: RangeKey) => { patch({ range: r }); setPrefRange(r); };
+
+  const [idText, setIdText] = useState(id);
+  useEffect(() => { setIdText(id); }, [id]);
+  const findId = (e: FormEvent) => {
+    e.preventDefault();
+    const wanted = searchedRequestId(idText);
+    setIdText(wanted);
+    if (wanted === id) { if (id) void load(); return; }
+    setParams(wanted ? { id: wanted } : {}, { replace: true });
+  };
 
   const [fields, setFields] = useState<NumFields>(EMPTY_FIELDS);
   useEffect(() => {
@@ -191,17 +205,18 @@ export default function Requests() {
     setLoading(true);
     setErr(null);
     try {
-      const r = await requests({ ...JSON.parse(appliedKey) as Applied, range, sort, account, model, alias, client, limit, hideEmpty });
+      const r = await requests({ ...JSON.parse(appliedKey) as Applied, range, sort, account, model, alias, client, limit, hideEmpty, id });
       if (gen !== loadGen.current) return;
       setData(r);
-      setRows(r.rows.map(normalizeFeedRow));
-      setOpen(null);
+      const next = r.rows.map(normalizeFeedRow);
+      setRows(next);
+      setOpen(id && next.length > 0 ? rowId(next[0]) : null);
     } catch (e) {
       if (gen === loadGen.current) setErr(e instanceof Error ? e.message : String(e));
     } finally {
       if (gen === loadGen.current) setLoading(false);
     }
-  }, [appliedKey, range, sort, account, model, alias, client, limit, hideEmpty]);
+  }, [appliedKey, range, sort, account, model, alias, client, limit, hideEmpty, id]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -220,7 +235,7 @@ export default function Requests() {
     patch(next);
   };
 
-  const clear = () => { setFields(EMPTY_FIELDS); setParams({}, { replace: true }); };
+  const clear = () => { setFields(EMPTY_FIELDS); setIdText(''); setParams({}, { replace: true }); };
   const matchCount = data?.summary.count ?? 0;
   const canMore = rows.length < matchCount && limit < PAGE_SIZES[PAGE_SIZES.length - 1];
   const withCurrent = (list: string[], cur: string) => (cur && !list.includes(cur) ? [cur, ...list] : list);
@@ -228,6 +243,23 @@ export default function Requests() {
 
   return (
     <div className="space-y-5">
+      {/* One request by its id: apart from the filters, because it ignores them. */}
+      <form onSubmit={findId} className="rounded-xl border border-line bg-surface px-6 py-5">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block min-w-0 grow sm:max-w-xl">
+            <span className={labelCls}>Request id</span>
+            <input className={cx(inputCls, 'w-full font-mono')} value={idText} spellCheck={false} autoComplete="off"
+              placeholder="ezllm call id (c_…) or a provider's request id"
+              onChange={(e) => setIdText(e.target.value)} />
+          </label>
+          <div className="flex items-center gap-2 pb-0.5">
+            <button type="submit" className={cx(btn.base, btn.primary)}>Find</button>
+            {id && <button type="button" onClick={clear} className={cx(btn.base, btn.ghost)}>Show all requests</button>}
+          </div>
+        </div>
+        {id && <p className="mt-2 text-[12px] text-mute">Looking through every request. The filters and range below are off.</p>}
+      </form>
+
       {/* Filter bar — token bounds commit on Apply; range/sort apply instantly. */}
       <form onSubmit={submit} className="rounded-xl border border-line bg-surface px-6 py-5">
         <SectionLabel>Filter request history</SectionLabel>
@@ -348,7 +380,7 @@ export default function Requests() {
               {rows.length === 0 && !loading && (
                 <tr>
                   <td colSpan={10} className="px-4 py-6 text-center text-mute">
-                    No calls match this filter.
+                    {id ? 'No request has this id. A request that just ended can take a moment to appear.' : 'No calls match this filter.'}
                   </td>
                 </tr>
               )}

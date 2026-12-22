@@ -252,7 +252,7 @@ func argumentsObject(args, callID string) (any, error) {
 		return map[string]any{}, nil
 	}
 	var v any
-	if err := json.Unmarshal([]byte(args), &v); err != nil {
+	if err := json.Unmarshal([]byte(args), &v); err != nil || unmarshalExact([]byte(args), &v) != nil {
 		return nil, unsupported("tool_call.arguments",
 			fmt.Sprintf("call %q carries malformed JSON arguments", callID))
 	}

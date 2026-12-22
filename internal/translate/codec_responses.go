@@ -242,7 +242,7 @@ func EncodeResponsesRequest(ir *RequestIR, upstreamModel string) ([]byte, error)
 		ParallelToolCalls: ir.ParallelToolCalls,
 	}
 	if ir.MaxOutputTokens != nil {
-		out.MaxOutputTokens = *ir.MaxOutputTokens
+		out.MaxOutputTokens = responsesOutputLimit(*ir.MaxOutputTokens)
 	}
 	if ir.ReasoningEffort != "" {
 		out.Reasoning = &responsesReasoning{Effort: ir.ReasoningEffort}

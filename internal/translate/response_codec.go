@@ -211,7 +211,7 @@ func DecodeResponse(body []byte, surface provider.Surface, opts CodecOptions) (*
 				ir.Finish = FinishRefusal
 			}
 			for _, call := range c.Message.Calls {
-				if !opts.Legacy && (call.ID == "" || call.Function.Name == "" || call.Type != "function") {
+				if !opts.Legacy && (call.ID == "" || call.Function.Name == "" || call.Type != "" && call.Type != "function") {
 					return nil, invalidResponse("invalid chat function call")
 				}
 				ir.Blocks = append(ir.Blocks, Block{Kind: BlockCall, CallID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments})

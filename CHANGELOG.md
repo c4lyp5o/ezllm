@@ -37,6 +37,10 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   one screenshot could be refused as too long. A request that is too long, or that no
   provider's API can carry, is now a `400` that says so, not a `502`: ezcode, ezharness and
   Claude Code can shorten the chat and go on.
+- **Translation loses less.** A picture a tool returned (a screenshot Claude Code read)
+  reaches models on the OpenAI APIs, long number ids in tool calls are no longer rounded,
+  and a PDF such a model cannot read leaves a note. Gemini apps may use Google's
+  `system_instruction` spelling; it used to be ignored.
 - **Refusals say when to retry.** A rate limit or an allowed-hours rule sets `Retry-After`,
   and a combo or provider you turned off is a `404`, which apps do not retry. A
   `responses_models` pattern no longer catches a provider's embedding and image models.

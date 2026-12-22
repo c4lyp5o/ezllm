@@ -68,7 +68,8 @@ dashboard, `/healthz` and `/metrics`.
   `inferAuthed`, `admin`.
 - **Also:** `dashboard_auth.go`, `settings_sessions.go`, `admission.go`,
   `cors.go`, `clientip.go`, `vscode_auth.go`, `bridge_auth.go`, `metrics.go`,
-  `spa.go`, `version.go`.
+  `spa.go`, `version.go`, `ezclient.go` (the ez apps' handshake, model cards
+  and call ids).
 - **Check:** `go test -short -run 'Health|Role|Auth|Metrics|CORS' ./internal/server/`
 - **Docs:** [docs/API.md](docs/API.md), [docs/metrics.md](docs/metrics.md).
 - **Must not break:** `/healthz` returns exactly `status` and `version`
@@ -218,7 +219,8 @@ slowing the response, and answers the reports, price history and spend caps.
   writer), then `UsageReport`.
 - **Also:** `store/retention.go` `RollUpLedger` (old calls into daily totals),
   `store/hophealth.go`, `store/turns.go`, `store/events.go`,
-  `store/meter_recovery.go`, `store/prices.go`, `store/client_budget.go`;
+  `store/meter_recovery.go`, `store/prices.go`, `store/client_budget.go`,
+  `store/ezclient.go` (a key's call and session cost);
   `internal/server/requests.go`, `reportcache.go`, `prices.go`,
   `prices_refresh.go`, `spend_cap.go`, `turns.go`; `proxy/source_usage.go`.
 - **Check:** `go test -short ./internal/store/` and

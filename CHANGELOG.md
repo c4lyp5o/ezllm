@@ -4,6 +4,23 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
 
 ## Unreleased
 
+- **Apps can find and use ezllm.** `GET /v1/ezllm` answers a handshake, and
+  `GET /v1/ezllm/models` lists what the key may use with each model's context window,
+  learned effort values, price and whether it is a subscription bridge. ezcode and
+  ezharness use it to send a valid first request instead of learning from refusals.
+- **Every request has an ezllm id.** `X-Ezllm-Call` is on every inference answer, errors
+  included, and the ledger keeps it. `X-Ezllm-Served-By` and `X-Ezllm-Attempts` say which
+  model answered after failover. `GET /v1/ezllm/calls/{id}` and
+  `GET /v1/ezllm/sessions/{id}` return what one request or one `X-Ezllm-Session` cost,
+  to the key that made them only.
+- **Apps can see their budget.** A key with a cap gets `X-Ezllm-Budget` with what is
+  left, and a cap refusal says `reason: spend_cap_reached` or `token_cap_reached`.
+- **Apps are named in the ledger.** `X-Ezllm-App` lands in the new `app` column and in
+  the request detail, next to the call id. A provider never sees it, and a provider's own
+  `X-Ezllm-*` headers no longer reach the client. Schema 41.
+- **A provider's context window is set in its edit form.** It was only settable through
+  the API.
+
 ## v2.6.1 — Bridge login check and ledger fixes
 
 - **The Claude login check gets `HOME`.** The check ran the CLI with only the allowed

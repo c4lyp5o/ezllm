@@ -53,6 +53,7 @@ Errors are OpenAI-shaped: `{"error":{"type":"...","message":"...","code":422}}`.
 | POST | `/v1/moderations` | OpenAI Moderations |
 | POST | `/v1/rerank` | Cohere/Voyage-style rerank (`query` + `documents`) |
 | POST | `/v1/videos/generations`, `/v1/music/generations` | OpenAI-style media generation — passed through as-is; no common upstream standard, so the body is whatever the provider accepts |
+| GET | `/v1/ezllm`, `/v1/ezllm/models`, `/v1/ezllm/calls/{id}`, `/v1/ezllm/sessions/{id}` | For apps that integrate with ezllm, such as ezcode and ezharness ([Apps that know ezllm](#apps-that-know-ezllm)) |
 
 Service surfaces are never translated and have no probe column: a model's **chat** probe verdict
 never makes it "unsupported" on a service endpoint (only `/admin/services/{surface}/test` proves
@@ -222,7 +223,7 @@ token budgets under-count by them. The live feed's `snapshot` event carries the 
 `dropped`, `lost` and `unmetered`.
 ```jsonc
 {
-  "health": { "status":"ok", "version":"2.6.1", "schema_version":40, "accounts":19, "provider_keys":19,
+  "health": { "status":"ok", "version":"2.6.1", "schema_version":41, "accounts":19, "provider_keys":19,
                "models":1551, "combos":12, "ledger_rows":22309, "dropped_rows":0, "lost_rows":0,
                "unmetered_rows":0, "ledger_span":{"oldest":"…","newest":"…"}, "uptime_s":4115,
                "db_path":"/data/ezllm.sqlite", "stream_window_s":86400, "hop_stream_health":[] },
@@ -676,6 +677,11 @@ is cut at 128 bytes and the list at 1024. The live SSE feed carries both when se
 is on this host), so the dashboard can say why the id is empty. `false` for
 other providers and for rows whose provider was deleted. Not on the live SSE
 feed, where a bridge row is the one with `slot_wait_ms`.
+`call_id` — ezllm's own id for the request (schema v41), the value of the
+`X-Ezllm-Call` response header. Failed attempts of one request share it with the
+row that answered. `app` — what the calling app sent in `X-Ezllm-App`. Both are
+`""` for rows recorded before the fields existed. The live SSE feed and
+`GET /admin/export` carry both when set.
 
 ### `GET /admin/turns` → `200`
 Requests per agent-loop turn, per account and model, over `from`/`to` (RFC 3339, `[from, to)`,
@@ -789,14 +795,14 @@ role or an empty list is `400`.
 `cap_tokens` is a real per-key token budget (`0` = unlimited); `cap_window` is
 `5h|daily|weekly|monthly`. Usage is `tokens_in + tokens_out` in the current
 calendar bucket, metered in the ledger transaction. A spent key returns `429`
-with `limit`, `used`, and `window` before any upstream call. A cap set after the
+with `limit`, `used`, `window` and `reason: "token_cap_reached"` before any upstream call. A cap set after the
 key already spent tokens backfills that bucket from the ledger once.
 `cap_usd` caps the key's priced spend in the same
 `cap_window`; `0` = none, and a negative or non-numeric value is `400`. Spend is
 derived from the ledger and `model_prices` the way `GET /admin/cost` derives
 it, so calls with no USD price (subscription bridges, unpriced models) count as
-$0. A key at its cap gets `429 rate_limited` with `limit_usd`, `spent_usd` and
-`window` before any upstream call, and the `client_budget_reached`
+$0. A key at its cap gets `429 rate_limited` with `limit_usd`, `spent_usd`,
+`window` and `reason: "spend_cap_reached"` before any upstream call, and the `client_budget_reached`
 notification fires once per window. Spend is re-read at most every 15 seconds
 per key, so a busy key can overshoot by what it spends in that time plus
 requests already in flight. A `PATCH` applies a new cap on the next request.
@@ -1129,6 +1135,96 @@ shape", not output quality; `auto` may only pick tested-ok models.
 - Auth is unchanged: unauthenticated calls to these routes return `401`.
 
 ---
+
+## Apps that know ezllm
+
+ezcode and ezharness, and any app that wants to, can find ezllm behind their base URL and use
+what it knows. Every path here is extra: the inference endpoints above do not change, and an app
+that never calls these sees ezllm exactly as before. All of them need an API key with the
+`infer` role and answer only about that key. Design:
+[docs/design/ez-client-integration-design.md](design/ez-client-integration-design.md).
+
+### Headers an app sends
+
+| Header | Value | What ezllm does |
+|---|---|---|
+| `X-Ezllm-Session` | the app's id for one task or conversation (at most 128 bytes) | Groups the calls in the ledger (`session_id`) and in `GET /v1/ezllm/sessions/{id}` |
+| `X-Ezllm-App` | the app's name and version, such as `ezharness/1.4.0` (printable ASCII, cut at 64 bytes) | Records it in the ledger's `app` column |
+
+Neither reaches a provider.
+
+### Headers ezllm sends back
+
+| Header | Example | When |
+|---|---|---|
+| `X-Ezllm-Call` | `c_83e0e992868c14c2ae84` | Every inference request, including ezllm's own errors. It is the ledger's `call_id` |
+| `X-Ezllm-Served-By` | `up/gpt-6-luna` | When a provider answered: the hop that answered, after any failover |
+| `X-Ezllm-Attempts` | `1` | With `X-Ezllm-Served-By`: upstream calls the request made, retries and failover included |
+| `X-Ezllm-Budget` | `usd=20.00/monthly`, or `usd=3.20/monthly; tokens=812000/daily` | Every authenticated request of a key with a spend or token cap: what is left before this request, and the cap's window. The spend figure can be up to 15 seconds old |
+
+The provider's own `X-Request-Id` still passes through. An `X-Ezllm-*` header from a provider is
+dropped, so these always speak for this ezllm. Browsers can read all of them (CORS).
+
+### `GET /v1/ezllm` → `200`
+The handshake. An app calls it once; any other answer means "not ezllm, or too old".
+```json
+{"api":1,"client":"my-app","ezllm":"2.6.1","features":["models","call_id","calls","sessions","budget"]}
+```
+`api` changes only when something in this section changes incompatibly. `client` is the key's
+name.
+
+### `GET /v1/ezllm/models` → `200`
+The models and combos the key may use (its `allowed_models`), with what an app needs to set
+itself up.
+```json
+{"data":[
+ {"bridge":false,"context_size":200000,"id":"up/gpt-6-luna","kind":"model",
+  "price_per_mtok":{"cache_read":0.11,"cache_write":0,"in":0.6,"out":2.2},"protocols":null,
+  "reasoning":{"required":false,"values":["none","low","high","max"]}},
+ {"bridge":false,"context_size":128000,"id":"coder","kind":"combo","price_per_mtok":null,"protocols":null,
+  "reasoning":{"required":false,"values":["none","low","high","max"]}}
+]}
+```
+- `context_size` — a model's is its provider's **Context window** (the account's
+  `max_context_tokens`); a combo's is its own `context_size`. `null` when not set.
+- `reasoning` — the `reasoning_effort` values ezllm learned from the provider's refusals
+  ([Reasoning vocabulary](#reasoning-vocabulary)). `null` when nothing is known; `values` is
+  `null` when the provider named no list. A combo's values are the ones every hop with a list
+  accepts, and `null` when no value suits them all; `required` is true when any hop needs
+  reasoning.
+- `bridge` — the model runs on a subscription bridge; a combo is `true` when any enabled hop does.
+- `price_per_mtok` — the current USD price per million tokens; `null` when unpriced and for
+  combos.
+- `protocols` — the probed wires (`chat`, `anthropic`, `responses`) that answered `true` or
+  `false`; untested wires are left out, and `null` means none was tested. `null` for combos.
+
+### `GET /v1/ezllm/calls/{id}` → `200` | `404`
+One request of this key by its `X-Ezllm-Call` id, with what it cost.
+```json
+{"bridge":false,"call_id":"c_83e0e992868c14c2ae84","compression_saved":0,"cost_usd":0.005597,
+ "failed_request_ids":"","requested":"up/gpt-6-luna","rows":1,"served_by":"up/gpt-6-luna","status":200,
+ "tokens":{"cache_read":15000,"cache_write":0,"in":3234,"out":912,"reasoning":0},
+ "ts":"2026-12-22T00:05:19.474Z","unpriced_rows":0,"upstream_request_id":"req_7Hq2"}
+```
+`tokens` and `cost_usd` add up every ledger row of the request: the answer and any failed
+attempt that reported usage (`rows` counts them). `cost_usd` is priced like
+`GET /admin/cost` and is `null` when no row had a USD price; `unpriced_rows` counts those.
+The row is written within a moment of the response ending. Before that, and for another
+key's call, the answer is `404` with `reason: "call_not_found"`, so ask once the response has
+been read and retry once after half a second.
+
+### `GET /v1/ezllm/sessions/{id}` → `200` | `404`
+This key's totals for one `X-Ezllm-Session` id. The id may contain `/`.
+```json
+{"by_model":[{"cost_usd":0.005597,"model":"up/gpt-6-luna","rows":1}],"calls":1,"compression_saved":0,
+ "cost_usd":0.005597,"failed":0,"first":"2026-12-22T00:05:19.474Z","last":"2026-12-22T00:05:19.474Z",
+ "rows":1,"session":"ezh-7f3a","tokens":{"cache_read":15000,"cache_write":0,"in":3234,"out":912,"reasoning":0},
+ "truncated":false,"unpriced_rows":0}
+```
+`calls` counts requests (a request's failed attempts are one call with it); `failed` counts
+requests whose answer was an error. A session longer than 20,000 rows reports its newest
+20,000 and says `truncated: true`. Unknown, or another key's: `404` with
+`reason: "session_not_found"`.
 
 ## Conventions
 

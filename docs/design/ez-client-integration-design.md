@@ -1,6 +1,7 @@
 # ez clients on ezllm: one handshake, a call id, cost per task
 
-Status: proposed 2026-12-20 for 2.7.0, after 2.6.1 is released. Not built.
+Status: decided 2026-12-22; the ezllm side is built for 2.7.0 (schema v41). The
+reference for the wire is docs/API.md, "Apps that know ezllm".
 
 ezcode and ezharness talk to ezllm as they would to any OpenAI or Anthropic
 endpoint. This record designs a tight integration: when either app finds ezllm
@@ -29,7 +30,8 @@ What else the code shows:
 - Context windows are guesses. ezcode reads a configured size
   (`AiConfig`, `Limits::of`). ezharness estimates at about 3.5 bytes per token
   (`ezharness/src/llm/context.rs` `estimate_tokens`). ezllm knows a combo's
-  `context_size`, but `/v1/models` lists it only for combos.
+  `context_size` and an account's `max_context_tokens`, but `/v1/models` lists
+  only the combo's, and the dashboard had no field for the account's.
 - The client sees the provider's `X-Request-Id` for the last hop only
   (`proxy/headers.go` `copyResponseHeaders`). Subscription bridges send none.
   There is no id that points from an error in the app to the ledger row.
@@ -56,8 +58,7 @@ What else the code shows:
 Auth: `infer` role, like `/v1/models`.
 
 ```json
-{"ezllm":"2.7.0","api":1,"client":"ezharness-laptop",
- "features":["models","call_id","calls","sessions","budget"]}
+{"api":1,"client":"my-app","ezllm":"2.6.1","features":["models","call_id","calls","sessions","budget"]}
 ```
 
 `api` is the integration contract version. It changes only on a breaking change
@@ -74,14 +75,11 @@ Only the models and combos the calling token may use (`ClientAllowsModel`).
 
 ```json
 {"data":[
- {"id":"tokenrouter/glm-5","kind":"model","protocols":["chat","anthropic"],
-  "context_size":200000,
-  "reasoning":{"values":["none","low","high","max"],"required":false},
-  "bridge":false,
-  "price_per_mtok":{"in":0.6,"out":2.2,"cache_read":0.11,"cache_write":null}},
- {"id":"coder","kind":"combo","protocols":["chat"],"context_size":128000,
-  "reasoning":{"values":["low","high"],"required":false},
-  "bridge":false,"price_per_mtok":null}
+ {"bridge":false,"context_size":200000,"id":"up/gpt-6-luna","kind":"model",
+  "price_per_mtok":{"cache_read":0.11,"cache_write":0,"in":0.6,"out":2.2},"protocols":null,
+  "reasoning":{"required":false,"values":["none","low","high","max"]}},
+ {"bridge":false,"context_size":128000,"id":"coder","kind":"combo","price_per_mtok":null,"protocols":null,
+  "reasoning":{"required":false,"values":["none","low","high","max"]}}
 ]}
 ```
 
@@ -89,9 +87,10 @@ Only the models and combos the calling token may use (`ClientAllowsModel`).
   same rule `clampReasoning` applies). `null` means nothing learned yet, so the
   app sends what it is configured with. For a combo it is the intersection over
   enabled hops; `required` is true if any hop requires reasoning.
-- `context_size`: a combo's configured value, or the model's. `null` when
-  unknown. Schema 41 adds an operator-set `context_size` to each catalog model.
-  It is edited in the dashboard; ezllm does not guess it.
+- `context_size`: a combo's configured value, or the provider's declared
+  context window (`accounts.max_context_tokens`, which already filters
+  requests that are too long). `null` when unknown. The provider edit form
+  gains a **Context window (tokens)** field; ezllm does not guess it.
 - `bridge`: the account is a loopback subscription bridge
   (`provider.IsLoopbackBase`). Apps use it to expect no provider request id and
   higher first-word latency.
@@ -110,14 +109,17 @@ CORS list drops the stale `X-Ezllm-Client`, which nothing sets.
 
 ### 4. Response headers, ezllm to app
 
-Set at commit, before the first byte, on success and on ezllm's own errors.
+`X-Ezllm-Call` is set before dispatch, so ezllm's own errors carry it too;
+`X-Ezllm-Served-By` and `X-Ezllm-Attempts` are set at commit, when the hop is
+known; `X-Ezllm-Budget` is set at authentication. An upstream's `X-Ezllm-*`
+headers are dropped, so these always speak for this gateway.
 
 | Header | Example | Notes |
 | --- | --- | --- |
 | `X-Ezllm-Call` | `c_01JFQ8M3W2Z9K7` | New. Generated at admission and stored in the new `calls.call_id` column (indexed, schema 41). Present for bridges too. |
 | `X-Ezllm-Served-By` | `vercel/xiaomi/mimo-v2.6-flash` | The hop that answered, after any failover. |
 | `X-Ezllm-Attempts` | `2` | Hops tried, counting the one that answered. |
-| `X-Ezllm-Budget` | `usd=3.20; tokens=812000; window=monthly` | Only when the token has a cap. What is left before this call, from the spend cache (up to its TTL stale, as docs/API.md already says). |
+| `X-Ezllm-Budget` | `usd=3.20/monthly; tokens=812000/daily` | Only when the token has a cap. What is left before this call, each with its own window, from the spend cache (up to its TTL stale, as docs/API.md already says). |
 
 The provider's `X-Request-Id` keeps passing through unchanged.
 
@@ -127,45 +129,45 @@ Cost is not known when headers go out, least of all for a stream. The app asks
 after it has read the whole response.
 
 ```json
-{"call_id":"c_01JFQ8M3W2Z9K7","status":200,"served_by":"vercel/xiaomi/mimo-v2.6-flash",
- "attempts":2,"bridge":false,
- "tokens":{"in":18234,"out":912,"cache_read":15000,"cache_write":0,"reasoning":310},
- "cost_usd":0.0031,"compression_saved_tokens":2104,
- "upstream_request_id":"req_abc","failed_request_ids":["req_xyz"]}
+{"bridge":false,"call_id":"c_83e0e992868c14c2ae84","compression_saved":0,"cost_usd":0.005597,
+ "failed_request_ids":"","requested":"up/gpt-6-luna","rows":1,"served_by":"up/gpt-6-luna","status":200,
+ "tokens":{"cache_read":15000,"cache_write":0,"in":3234,"out":912,"reasoning":0},
+ "ts":"2026-12-22T00:05:19.474Z","unpriced_rows":0,"upstream_request_id":"req_7Hq2"}
 ```
 
-A call of another token is `404`, the same as an unknown id. A call still in
-flight is `404` with code `call_pending`.
+A call of another token is `404`, the same as an unknown id, and so is a call
+whose row is not written yet (the ledger flushes every 250 ms): the app asks
+after reading the whole response and retries once. `tokens` and `cost_usd` add
+up the answer and any failed attempt that reported usage.
 
 ### 6. Session totals: `GET /v1/ezllm/sessions/{session}`
 
 ```json
-{"session":"ezh-7f3a","calls":31,"failed":1,
- "tokens":{"in":402118,"out":18220,"cache_read":350000},
- "cost_usd":0.42,"unpriced_calls":0,
- "first":"2026-12-22T09:10:03Z","last":"2026-12-22T09:41:55Z",
- "by_model":[{"model":"tokenrouter/glm-5","calls":29,"cost_usd":0.40}]}
+{"by_model":[{"cost_usd":0.005597,"model":"up/gpt-6-luna","rows":1}],"calls":1,"compression_saved":0,
+ "cost_usd":0.005597,"failed":0,"first":"2026-12-22T00:05:19.474Z","last":"2026-12-22T00:05:19.474Z",
+ "rows":1,"session":"ezh-7f3a","tokens":{"cache_read":15000,"cache_write":0,"in":3234,"out":912,"reasoning":0},
+ "truncated":false,"unpriced_rows":0}
 ```
 
 Scoped to the calling token, because session ids are chosen by clients
 (`compress/sessionmemo.go` `ClientSession` already scopes them the same way).
 
-### 7. Cap refusals carry a code
+### 7. Cap refusals carry a reason
 
 The spend cap 429 (`server/spend_cap.go` `admitSpend`) and the token budget 429
-gain `code: "spend_cap_reached"` / `"token_cap_reached"`, and `Retry-After`
-when the window's reset time is known. Today an app has to read the message
-text to tell a cap from a provider's rate limit.
+gain `reason: "spend_cap_reached"` / `"token_cap_reached"`. Today an app has to
+read the message text to tell a cap from a provider's rate limit. `code` keeps
+its number: changing its type would break clients that read it.
 
 ### ezllm work list
 
 - `internal/server/ezclient.go`: the four handlers, routes in `server.go`.
-- Store, schema 41: `calls.call_id` (indexed), `calls.app`, catalog
-  `context_size`. docs/API.md field updates in the same change.
+- Store, schema 41: `calls.call_id` (indexed), `calls.app`. docs/API.md field
+  updates in the same change.
 - Proxy: call id at admission; response headers at commit; the
   proxy-error path writes `X-Ezllm-Call` too.
-- Dashboard: filter by app, call id in the request detail, model
-  `context_size` field, session view.
+- Dashboard: call id and app in the request detail; the provider's context
+  window in its edit form. A filter by app and a session view are later work.
 - Docs: docs/API.md section, and one user page, "Use ezllm with ezcode and
   ezharness".
 
@@ -184,14 +186,17 @@ text to tell a cap from a provider's rate limit.
 - **Errors** show `call c_…` so you can find the row in the dashboard.
 - **Cost**: `/cost` shows the session's totals; the browser UI and the
   Matrix digest show what each task cost.
-- **Budget guard for unattended tasks**: when `X-Ezllm-Budget` falls below a
-  threshold (default 10% of the cap), the agent finishes the current step,
-  saves the session and messages you on Matrix. It never retries a
-  `spend_cap_reached` 429.
+- **Budget guard for unattended tasks**: when what `X-Ezllm-Budget` says is
+  left falls below three times the cost of the last step (from
+  `/v1/ezllm/calls/{id}`), the agent finishes the current step, saves the
+  session and messages you on Matrix. It never retries a `spend_cap_reached`
+  429.
 
 ### ezcode
 
 - **Detect** at startup; the status line shows `ezllm` when found.
+- **Session**: one `X-Ezllm-Session` id per launch, so the cost shown is this
+  run's.
 - **Headers** where requests are built in `src/llm.rs` (the chat and the
   compaction calls).
 - **Model card** seeds `ProviderOptions` so the first request is already
@@ -216,13 +221,16 @@ text to tell a cap from a provider's rate limit.
   `X-Ezllm-*` header; one that answers the handshake gets both headers and an
   effort from the model card.
 
-## Open questions
+## Decisions (2026-12-22)
 
-1. **Context sizes**: operator-entered only (proposed), or seeded from a
-   built-in list that would need upkeep?
-2. **Session id for ezcode**: one per launch (proposed), or one per reviewed
-   branch so the cost of reviewing a change adds up across launches?
-3. **Budget threshold**: 10% of the cap by default, or a fixed amount?
+1. **Context sizes** are entered by the operator, per provider, in the
+   dashboard. No built-in list: a stale size is worse than none, because the
+   app would summarise too late.
+2. **ezcode's session** is one per launch. Per branch would add up a review's
+   cost across days, but long-lived branches would add up for months.
+3. **The budget guard** stops when what is left is less than three times the
+   cost of the last step. A share of the cap is too late for a small cap and
+   too early for a large one; the last step's cost scales with the work.
 
 ## Later, not in 2.7.0
 

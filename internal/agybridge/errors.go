@@ -34,6 +34,9 @@ func mapError(status, msg string) *NativeError {
 	text = "agy-bridge: " + text
 	low := strings.ToLower(msg)
 	switch {
+	case strings.Contains(low, "exceeds the maximum number of tokens") || strings.Contains(low, "prompt is too long"):
+		// The body's own problem: a 5xx would send the same long prompt again.
+		return &NativeError{Status: 400, Type: "invalid_request_error", Code: "context_length_exceeded", Message: text}
 	case strings.Contains(low, "not eligible") || strings.Contains(low, "eligibility check"):
 		return &NativeError{Status: 403, Type: "permission_error", Code: "account_ineligible", Message: text}
 	case strings.Contains(low, "authentication required") || strings.Contains(low, "unauthenticated") ||

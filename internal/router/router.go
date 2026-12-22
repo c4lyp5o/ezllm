@@ -113,6 +113,13 @@ func (r *Resolver) checkPin(f *hopFacts, requested string, surface provider.Surf
 	return &ErrPinned{Requested: requested, Pinned: pin, Got: surfaceName(surface)}
 }
 
+// ErrDisabled refuses a combo or an account the operator turned off. It is not
+// a gateway fault: nothing changes until the operator turns it on again, so
+// the server answers 404 and clients do not retry.
+type ErrDisabled struct{ What string }
+
+func (e *ErrDisabled) Error() string { return "router: " + e.What + " is disabled" }
+
 // ErrUnavailable marks a request the router refused for a RULE rather than a
 // routing mistake: the model is outside its allowed hours, or its usage cap
 // is spent. The server maps this to 429 (with the reason in the body) — a
@@ -284,7 +291,10 @@ func (r *Resolver) WithResponsesModels(models []string) *Resolver {
 // (the operator's list is the proof the hop only behaves on /v1/responses —
 // same list, same master knob); responses clients pass through unchanged.
 func (r *Resolver) needsResponsesWire(clientSurface provider.Surface, namespace, model string) bool {
-	if clientSurface == provider.SurfaceResponses || len(r.responsesModels) == 0 {
+	// Only the two chat shapes have a converter to Responses. A family pattern
+	// such as acme/.* also matches the provider's embedding and image models,
+	// whose requests must go out as they came.
+	if clientSurface != provider.SurfaceChat && clientSurface != provider.SurfaceAnthropic || len(r.responsesModels) == 0 {
 		return false
 	}
 	full := namespace + "/" + model
@@ -623,7 +633,7 @@ func (r *Resolver) resolveCandidates(ctx context.Context, requested string, surf
 		return nil, err
 	}
 	if !acct.Enabled {
-		return nil, fmt.Errorf("router: account %q is disabled", ns)
+		return nil, &ErrDisabled{What: fmt.Sprintf("account %q", ns)}
 	}
 
 	// Surface capability is enforced in M4 via the probed models table; in M2 we
@@ -732,7 +742,7 @@ func (r *Resolver) resolveCombo(ctx context.Context, name string, surface provid
 		return nil, err
 	}
 	if !combo.Enabled {
-		return nil, fmt.Errorf("router: combo %q is disabled", name)
+		return nil, &ErrDisabled{What: fmt.Sprintf("combo %q", name)}
 	}
 	if len(combo.Hops) == 0 {
 		return nil, fmt.Errorf("router: combo %q has no hops", name)

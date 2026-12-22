@@ -188,6 +188,7 @@ func (s *Server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	liftDeadline()
+	raw = geminiCamelKeys(raw)
 	var g geminiRequest
 	if err := json.Unmarshal(raw, &g); err != nil {
 		writeGeminiErr(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())

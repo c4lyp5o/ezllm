@@ -73,6 +73,31 @@ type cavemanRule struct {
 	// alternatives (one of them must appear); nil means the rule always runs.
 	// applyPacks skips a rule whose text holds none of them.
 	Need []string
+	// Where limits the place a match may be rewritten; see the where… values.
+	Where string
+}
+
+// Where a rule applies. Deleting "I just want to" is safe where a sentence
+// starts and garbles "when I just want to read it"; collapsing spaces is safe
+// inside a line and destroys the indentation of pasted YAML or Python.
+const (
+	whereSentence = "sentence_start"
+	whereInline   = "inside_line"
+)
+
+// allowedAt reports whether the rule may rewrite a match that starts at i.
+func (r cavemanRule) allowedAt(s string, i int) bool {
+	switch r.Where {
+	case whereInline:
+		return i > 0 && s[i-1] != '\n'
+	case whereSentence:
+		before := strings.TrimRight(s[:i], " \t")
+		if before == "" {
+			return true
+		}
+		return strings.IndexByte(".!?:;,\n-*>)", before[len(before)-1]) >= 0
+	}
+	return true
 }
 
 // cavemanPack is a validated set of rules from one category file.
@@ -105,6 +130,7 @@ type rawRule struct {
 	Context        string            `json:"context"`
 	Category       string            `json:"category"`
 	MinIntensity   string            `json:"minIntensity"`
+	Where          string            `json:"where"`
 	Description    string            `json:"description"`
 }
 
@@ -289,8 +315,10 @@ func applyPacks(packs []cavemanPack, text string, intensity int) (string, int, s
 // purpose: a rule that re-emits captured text could smuggle protected content
 // around in a different form, and we would rather have simple, auditable rules.
 func replaceRule(r cavemanRule, s string) (string, int) {
-	n := 0
-	out := r.Re.ReplaceAllStringFunc(s, func(m string) string {
+	matches := r.Re.FindAllStringIndex(s, -1)
+	n, last := 0, 0
+	var out strings.Builder
+	replacement := func(m string) string {
 		// replacementMap wins on an exact (lowercased) match so variants can map
 		// to the same directive; otherwise the generic replacement applies.
 		// An EMPTY replacement is a deletion rule ("I was wondering if " -> "")
@@ -298,14 +326,25 @@ func replaceRule(r cavemanRule, s string) (string, int) {
 		// silently disable every pure-filler rule in the pack.
 		if len(r.ReplaceMap) > 0 {
 			if v, ok := r.ReplaceMap[strings.ToLower(m)]; ok {
-				n++
 				return v
 			}
 		}
-		n++
 		return r.Replacement
-	})
-	return out, n
+	}
+	for _, m := range matches {
+		if !r.allowedAt(s, m[0]) {
+			continue
+		}
+		out.WriteString(s[last:m[0]])
+		out.WriteString(replacement(s[m[0]:m[1]]))
+		last = m[1]
+		n++
+	}
+	if n == 0 {
+		return s, 0
+	}
+	out.WriteString(s[last:])
+	return out.String(), n
 }
 
 // validateRule turns one raw pack rule into a compiled cavemanRule, or returns
@@ -354,6 +393,9 @@ func validateRule(lang, category string, r rawRule) (cavemanRule, string, bool) 
 	if r.Replacement == nil && len(r.ReplacementMap) == 0 {
 		return reject("needs an explicit replacement (empty string deletes) or a replacementMap")
 	}
+	if r.Where != "" && r.Where != whereSentence && r.Where != whereInline {
+		return reject("unknown where %q", r.Where)
+	}
 	repl := ""
 	if r.Replacement != nil {
 		repl = *r.Replacement
@@ -386,7 +428,7 @@ func validateRule(lang, category string, r rawRule) (cavemanRule, string, bool) 
 	}
 	return cavemanRule{
 		Name: r.Name, Re: re, Replacement: repl, ReplaceMap: norm,
-		MinIntensity: level, Category: cat, Need: ruleNeeds(`(?i)` + r.Pattern),
+		MinIntensity: level, Category: cat, Where: r.Where, Need: ruleNeeds(`(?i)` + r.Pattern),
 	}, "", true
 }
 

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/c4lyp5o/ezllm/internal/store"
 )
 
 // Publish a fully written key without replacing any existing path. Linking a
@@ -66,6 +69,20 @@ func loadOrCreateMasterKey(path string) (string, bool, error) {
 		return "", false, err
 	}
 	return secret, true, nil
+}
+
+// refuseLostMasterKey stops the boot when the key file is missing but the
+// database holds secrets encrypted under it. Minting a fresh key there hid the
+// real problem behind "wrong master key?" and left a useless key file behind.
+func refuseLostMasterKey(ctx context.Context, keyPath, dbPath string) error {
+	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
+		return nil
+	}
+	encrypted, err := store.HasEncryptedSecrets(ctx, dbPath)
+	if err != nil || !encrypted {
+		return err
+	}
+	return fmt.Errorf("%s is missing, and %s holds secrets encrypted with it: put the key file back, or point EZLLM_MASTER_KEY_FILE at it", keyPath, dbPath)
 }
 
 // defaultMasterKeyPath is <data_dir>/ezllm-master.key. Before 2.0.0 the default

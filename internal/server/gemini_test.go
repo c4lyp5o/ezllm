@@ -467,3 +467,45 @@ func TestGeminiTrickledBodyIsCutOff(t *testing.T) {
 		t.Fatalf("stalled body answered after %v; the budget is 200ms", el)
 	}
 }
+
+// Google's REST examples use snake_case names. They mean the same, and a
+// caller's own keys are left alone.
+func TestGeminiSnakeCaseFields(t *testing.T) {
+	raw := geminiCamelKeys([]byte(`{"system_instruction":{"parts":[{"text":"Be brief"}]},"contents":[{"parts":[{"inline_data":{"mime_type":"image/png","data":"QUJD"}}]},{"role":"model","parts":[{"function_call":{"name":"f","args":{"mime_type":1311768467294899695}}}]}],"generation_config":{"max_output_tokens":9}}`))
+	var g geminiRequest
+	if err := json.Unmarshal(raw, &g); err != nil {
+		t.Fatal(err)
+	}
+	body, _, err := geminiToChat("m", g, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(body)
+	for _, want := range []string{"Be brief", "data:image/png;base64,QUJD", `"max_tokens":9`, `mime_type\":1311768467294899695`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("missing %s in %s", want, b)
+		}
+	}
+}
+
+// Thoughts are counted once: apps add the two numbers up.
+func TestGeminiUsageCountsThoughtsOnce(t *testing.T) {
+	u := geminiUsage(map[string]any{"prompt_tokens": 10.0, "completion_tokens": 100.0, "total_tokens": 110.0, "completion_tokens_details": map[string]any{"reasoning_tokens": 70.0}})
+	if u["candidatesTokenCount"] != int64(30) || u["thoughtsTokenCount"] != int64(70) {
+		t.Errorf("usage = %v, want 30 + 70", u)
+	}
+}
+
+func TestGeminiSnakeCaseReachesTheProvider(t *testing.T) {
+	var got string
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`)
+	})
+	h.do("POST", "/v1beta/models/up/gpt-6-luna:generateContent", "tok-infer", `{"system_instruction":{"parts":[{"text":"Be brief"}]},"contents":[{"parts":[{"text":"hello"}]}]}`)
+	if !strings.Contains(got, "Be brief") {
+		t.Errorf("the system instruction was lost: %s", got)
+	}
+}

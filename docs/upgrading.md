@@ -55,6 +55,23 @@ Back up first: [recovery and upgrades](recovery-runbook.md).
   upgrade: an older ezllm refuses to open a schema 40 database, so going back means
   starting the old version with that backup.
 
+## From before 2.7.0
+
+- **Database schema 41** adds the call id and the app to the ledger. Back up before you
+  upgrade: an older ezllm refuses to open a schema 41 database, so going back means
+  starting the old version with that backup.
+- **Context windows:** set each provider's **Context window** in the dashboard, so ezcode
+  and ezharness know when to summarise. Left at 0, they use their own setting.
+- **`config.yaml` providers** are only added when they are missing. To change one that is
+  already there, use the dashboard: edits in the file no longer replace it.
+- **`retry.retries: 0`** turns retries off. It used to mean 3, so set `3` to keep that.
+- **`EZLLM_CORS_ORIGINS`** now works. If you set it, check it: a website that is not in the
+  list can no longer call `/v1`, and a value that is not an origin stops the start.
+- **Error codes** changed. A request that is too long is a `400`, not a `502`. A combo or
+  provider you turned off is a `404`. A database that cannot answer is a `503`.
+- **Gemini apps:** older versions sent the app's ezllm key on to the provider. If you use
+  one, create a new app key for it and delete the old one.
+
 ## Settings that no longer exist
 
 ezllm refuses to start while one of these is set, and names the replacement.

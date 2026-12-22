@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/c4lyp5o/ezllm/internal/bridgeutil"
 )
 
 // A template contains configuration and one empty user item, never caller
@@ -370,7 +371,7 @@ func RunCachePreflight(ctx context.Context, bin, home string) error {
 	}
 	defer os.RemoveAll(dir)
 	schema := filepath.Join(dir, "schema")
-	cmd := exec.CommandContext(ctx, bin, "app-server", "generate-json-schema", "--experimental", "--out", schema)
+	cmd := bridgeutil.CheckCommand(ctx, bin, "app-server", "generate-json-schema", "--experimental", "--out", schema)
 	cmd.Dir = dir
 	cmd.Env = childEnv(dir, home)
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -202,7 +202,9 @@ func (r *Runner) init() {
 // cwd is the child working directory: the dedicated scratch dir when init
 // created one, else the system temp dir (creation failed; still not a repo).
 func (r *Runner) cwd() string {
-	if r.workDir != "" {
+	// Made again if a cleaner of the temp folder took it: a CLI cannot start in
+	// a folder that is gone.
+	if r.workDir != "" && os.MkdirAll(r.workDir, 0o700) == nil {
 		return r.workDir
 	}
 	return os.TempDir()
@@ -550,6 +552,11 @@ func parseStream(r io.Reader, delta func(string) error) (Result, error) {
 func ClassifyExit(err error, stderr string) error {
 	msg := strings.ToLower(stderr)
 	switch {
+	case strings.Contains(msg, "prompt is too long"), strings.Contains(msg, "context length"), strings.Contains(msg, "context window"),
+		strings.Contains(msg, "model max prompt tokens exceeded"), strings.Contains(msg, "model_max_prompt_tokens_exceeded"),
+		strings.Contains(msg, "prompt token count") && strings.Contains(msg, "exceeds the limit"):
+		// The body's own problem: a 5xx would send the same long prompt again.
+		return &Failure{Code: "context_length_exceeded", Msg: "copilot bridge: the conversation is too long for this model", Cause: err}
 	case strings.Contains(msg, "not logged in"), strings.Contains(msg, "please log in"),
 		strings.Contains(msg, "authentication failed"), strings.Contains(msg, "authentication required"),
 		strings.Contains(msg, "unauthorized"), strings.Contains(msg, "no github oauth token"):

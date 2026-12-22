@@ -820,7 +820,8 @@ func (r *Runner) withChannel(ctx context.Context, f func(*rpcConn) error) error 
 	ctx, kill := context.WithCancel(ctx)
 	defer kill()
 	cmd := exec.CommandContext(ctx, r.Bin, "--headless", "--stdio", "--no-auto-update", "--log-level", "error", "--disable-builtin-mcps")
-	cmd.Dir = os.TempDir() // no repository context: this is a completion call
+	r.init()
+	cmd.Dir = r.cwd() // no repository context: this is a completion call
 	cmd.Env = childEnv(os.Environ(), r.Home)
 	cmd.WaitDelay = 5 * time.Second
 	// Its own process group, killed whole: anything the CLI starts goes too.

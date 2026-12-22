@@ -1,6 +1,8 @@
 // Download what a page shows as CSV or JSON. Everything happens in the
 // browser: the rows are the ones already loaded, nothing is fetched again.
 
+import { localDay } from './lib';
+
 export type Column<T> = { key: string; get: (row: T) => unknown };
 
 /** One CSV field: quoted when it holds a comma, quote or line break. A field
@@ -33,4 +35,4 @@ export function download(name: string, type: string, text: string): void {
 
 /** "ezllm-requests-2026-11-26" plus the extension. */
 export const exportName = (what: string, ext: 'csv' | 'json', now = new Date()) =>
-  `ezllm-${what}-${now.toISOString().slice(0, 10)}.${ext}`;
+  `ezllm-${what}-${localDay(now)}.${ext}`;

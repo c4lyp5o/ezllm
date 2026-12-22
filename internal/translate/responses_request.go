@@ -29,7 +29,7 @@ func ChatToResponses(body []byte, upstreamModel string) ([]byte, error) {
 	}
 	out := responsesWireRequest{
 		Model:           upstreamModel,
-		MaxOutputTokens: limit,
+		MaxOutputTokens: responsesOutputLimit(limit),
 		Temperature:     req.Temperature,
 		TopP:            req.TopP,
 		Stream:          req.Stream,

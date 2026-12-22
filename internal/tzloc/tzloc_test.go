@@ -22,3 +22,16 @@ func TestLoad(t *testing.T) {
 		}
 	}
 }
+
+// Name gives back what Load reads.
+func TestNameRoundTrips(t *testing.T) {
+	for _, name := range []string{"+08:00", "-03:30", "UTC", "Europe/Berlin"} {
+		loc, err := Load(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Name(loc); got != name {
+			t.Errorf("Name(Load(%q)) = %q", name, got)
+		}
+	}
+}

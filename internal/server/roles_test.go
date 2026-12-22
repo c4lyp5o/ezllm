@@ -24,6 +24,10 @@ func TestInferenceNeedsTheInferRole(t *testing.T) {
 	routes := []struct{ m, path string }{
 		{"GET", "/v1/models"},
 		{"GET", "/v1/prices"},
+		{"GET", "/v1/ezllm"},
+		{"GET", "/v1/ezllm/models"},
+		{"GET", "/v1/ezllm/calls/c_00000000000000000000"},
+		{"GET", "/v1/ezllm/sessions/s1"},
 		{"POST", "/v1/chat/completions"},
 		{"POST", "/v1/messages"},
 		{"POST", "/v1/responses"},

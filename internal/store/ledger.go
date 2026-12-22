@@ -119,6 +119,11 @@ type Call struct {
 	MsgCount  int    // messages posted upstream
 	ToolCount int    // tools in the action space
 	SessionID string // operator grouping key from X-Ezllm-Session
+	// CallID is ezllm's own id for the request (schema v41), sent to the
+	// client as X-Ezllm-Call. Attempt rows carry the delivery row's id.
+	CallID string
+	// App is the calling app as it named itself in X-Ezllm-App (schema v41).
+	App string
 	// TurnID groups the requests of one agent loop (schema v37, server
 	// turnOf); '' when the body had no conversation.
 	TurnID   string
@@ -495,8 +500,8 @@ INSERT INTO calls (
   compression_rules_fired, context_tokens_pre, context_tokens_saved,
   compression_saved_notional, prefix_sha, msg_count, tool_count, session_id, req_bytes, block_pos, translated, err,
   compression_version, compression_stages, shadow_tokens_saved, stream_outcome, slot_wait_ms, turn_id,
-  upstream_request_id, failed_request_ids
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  upstream_request_id, failed_request_ids, call_id, app
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -523,7 +528,7 @@ INSERT INTO calls (
 			c.CompressionRulesFired, c.ContextTokensPre, c.ContextTokensSaved,
 			c.TokensSavedNotional, c.PrefixSHA, c.MsgCount, c.ToolCount, c.SessionID, c.ReqBytes, c.BlockPos, boolInt(c.Translated), c.Err,
 			c.CompressionVersion, c.CompressionStages, c.ShadowTokensSaved, c.StreamOutcome, c.SlotWaitms, c.TurnID,
-			c.UpstreamRequestID, c.FailedRequestIDs,
+			c.UpstreamRequestID, c.FailedRequestIDs, c.CallID, c.App,
 		)
 		if err != nil {
 			return fmt.Errorf("insert call: %w", err)

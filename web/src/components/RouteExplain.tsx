@@ -1,6 +1,6 @@
 // Route explain: a dry run of one routing decision. Nothing is sent to a
 // provider; the server reports, hop by hop, what a real request would do.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { post } from '../utils/api';
 import { listTokens, type TokenInfo } from '../utils/tokens';
 import { parkedFor, secondsLeft } from '../utils/cooldowns';
@@ -52,14 +52,19 @@ export function RouteExplainModal({ model, onClose }: { model: string; onClose: 
 
   useEffect(() => { listTokens().then(setTokens).catch(() => setTokens([])); }, []);
 
+  // Only the newest question may answer: a slow reply for the API chosen before
+  // must not replace the one on screen.
+  const asked = useRef(0);
   const run = async () => {
+    const mine = ++asked.current;
     setBusy(true); setErr('');
     try {
-      setRes(await post<Explanation>('/admin/route-explain', {
+      const r = await post<Explanation>('/admin/route-explain', {
         model, surface, client: client || undefined, est_tokens: Number(est) || 0, has_tools: tools,
-      }));
-    } catch (e) { setErr(e instanceof Error ? e.message : 'could not explain the route'); }
-    finally { setBusy(false); }
+      });
+      if (mine === asked.current) setRes(r);
+    } catch (e) { if (mine === asked.current) { setRes(null); setErr(e instanceof Error ? e.message : 'could not explain the route'); } }
+    finally { if (mine === asked.current) setBusy(false); }
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run only when the surface changes
   useEffect(() => { void run(); }, [surface]);

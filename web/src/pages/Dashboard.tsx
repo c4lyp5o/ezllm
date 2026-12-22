@@ -335,6 +335,8 @@ function CallDetail({ r }: { r: RecentCall }) {
     ['caller address', r.ip || '–'],
     ['provider request id', requestIdText(r)],
     ...(r.failed_request_ids ? [['failed request ids', r.failed_request_ids] as [string, string]] : []),
+    ...(r.call_id ? [['ezllm call id', r.call_id] as [string, string]] : []),
+    ...(r.app ? [['app', r.app] as [string, string]] : []),
   ];
   const link = `/requests?${new URLSearchParams({ account: r.account, model: r.model, range: '24h' })}`;
   return (
@@ -760,6 +762,7 @@ function DashboardBody() {
   // large ledger a slow report must not stack up behind itself.
   const fastBusy = useRef(false);
   const slowBusy = useRef<RangeKey | null>(null);
+  const rowsFor = useRef<RangeKey | null>(null);
   const wantRange = useRef(range);
   wantRange.current = range;
   const loadFast = useCallback(async (silent: boolean) => {
@@ -799,9 +802,12 @@ function DashboardBody() {
       ]);
       if (wantRange.current !== range) return; // the operator moved on
       setReportsStale(!m || !k || !ac || !w || !d);
-      if (m) setByModel(m.groups);
-      if (k) setByKey(k.groups);
-      if (ac) setByAccount(ac.groups);
+      // A report that failed keeps its last rows, but never another range's.
+      const same = rowsFor.current === range;
+      rowsFor.current = range;
+      if (m || !same) setByModel(m?.groups ?? []);
+      if (k || !same) setByKey(k?.groups ?? []);
+      if (ac || !same) setByAccount(ac?.groups ?? []);
       if (d) setTrend(d.groups);
       setWhole(w ? w.totals : null);
       setPrior(w && w2 ? priorFrom(w.totals, w2.totals) : null);
@@ -913,7 +919,7 @@ function DashboardBody() {
   // printed "3076% of input served from cache".)
   const promptTotal = t.tin + t.cread + t.cwrite;
   const cacheShare = promptTotal > 0 ? (t.cread / promptTotal) * 100 : 0;
-  const compTotal = t.tin + t.tout + t.cread;
+  const compTotal = t.tin + t.tout + t.cread + t.cwrite;
   const fmtPct = (n: number) => `${n.toFixed(n < 10 ? 1 : 0)}%`;
   const dash = (v: string) => (known ? v : '–');
   // The comparison needs this window's numbers from the same (slow) report as
@@ -1026,12 +1032,14 @@ function DashboardBody() {
             { key: 'tin', label: 'tokens in', value: t.tin, color: VIZ.in },
             { key: 'tout', label: 'tokens out', value: t.tout, color: VIZ.out },
             { key: 'cread', label: 'cache reads', value: t.cread, color: VIZ.cached },
+            ...(t.cwrite > 0 ? [{ key: 'cwrite', label: 'cache writes', value: t.cwrite, color: VIZ.budget }] : []),
           ]} />
           <ul className="mt-4 space-y-1.5">
             {[
               { key: 'tin', label: 'tokens in', value: t.tin, color: VIZ.in },
               { key: 'tout', label: 'tokens out', value: t.tout, color: VIZ.out },
               { key: 'cread', label: 'cache reads', value: t.cread, color: VIZ.cached },
+              ...(t.cwrite > 0 ? [{ key: 'cwrite', label: 'cache writes', value: t.cwrite, color: VIZ.budget }] : []),
             ].map((p) => (
               <li key={p.key} className="flex items-center gap-2 text-[13px]">
                 <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: p.color }} />

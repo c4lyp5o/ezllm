@@ -74,6 +74,18 @@ func TestRotateMasterKeyRefusesEnvKey(t *testing.T) {
 // token create prints a key that authenticates, once, and refuses a taken name.
 func TestTokenCreateCommand(t *testing.T) {
 	dir := t.TempDir()
+	// A folder without a database is refused, and stays empty.
+	if err := runTokenCreate([]string{"create", "--data-dir", dir, "--name", "my-agent"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("no database there: err = %v, want a refusal naming the folder", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("a refused token create left %v", left)
+	}
+	first, err := store.Open(context.Background(), store.Options{Path: filepath.Join(dir, "ezllm.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
 	var out bytes.Buffer
 	if err := runTokenCreate([]string{"create", "--data-dir", dir, "--name", "my-agent", "--roles", "infer,metrics"}, &out); err != nil {
 		t.Fatal(err)

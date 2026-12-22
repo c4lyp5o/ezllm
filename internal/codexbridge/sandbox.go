@@ -23,17 +23,66 @@ type Sandbox struct {
 }
 
 // binRoot is the CLI's own directory tree: the release root when the binary
-// sits in a bin/ directory (the standalone layout keeps codex-path/ beside it),
-// else its directory. The code-mode host lives next to the binary.
+// sits in a release's bin/ directory (the standalone layout keeps codex-path/
+// beside it), else its directory. The code-mode host lives next to the binary.
+// A bin/ that is not part of a release is only itself: the parent of ~/bin is
+// the operator's home, with every other login and key in it.
 func binRoot(bin string) string {
-	if real, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = real
-	}
-	dir := filepath.Dir(bin)
-	if filepath.Base(dir) == "bin" {
-		return filepath.Dir(dir)
+	dir := filepath.Dir(realPath(bin))
+	if parent := filepath.Dir(dir); filepath.Base(dir) == "bin" && isReleaseRoot(parent) {
+		return parent
 	}
 	return dir
+}
+
+// isReleaseRoot knows the two layouts that need the folder above bin/: the
+// standalone release and the npm package.
+func isReleaseRoot(dir string) bool {
+	for _, name := range []string{"codex-package.json", "codex-path", "codex-resources"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return strings.Contains(dir, "/node_modules/")
+}
+
+func realPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
+}
+
+// cliAccess is what the child may read and run of the CLI itself. A binary kept
+// straight in the home folder (or in the folder that holds the login folders)
+// gets its own files only, since that folder holds everything else too.
+func cliAccess(bin, codexHome string) []string {
+	root := binRoot(bin)
+	home, _ := os.UserHomeDir()
+	if root != "/" && !underAny(realPath(home), []string{root}) && !underAny(realPath(codexHome), []string{root}) {
+		return []string{"--ro", root}
+	}
+	return []string{"--xfile", realPath(bin), "--xfile", CodeModeHost(bin)}
+}
+
+// trustAccess is the operator's own certificates, where they are kept outside
+// the read-only roots. childEnv passes these settings on, and a child that may
+// not read what they name cannot open one connection.
+func trustAccess() []string {
+	var args []string
+	add := func(flag, path string) {
+		if path == "" {
+			return
+		}
+		if path = realPath(path); filepath.IsAbs(path) && path != "/" && !underAny(path, landlockSystemRead) {
+			args = append(args, flag, path)
+		}
+	}
+	add("--rofile", os.Getenv("SSL_CERT_FILE"))
+	for _, dir := range filepath.SplitList(os.Getenv("SSL_CERT_DIR")) {
+		add("--ro", dir)
+	}
+	return args
 }
 
 // landlockLinkedFiles are /etc files the resolver and clock read that hosts
@@ -69,9 +118,11 @@ func underAny(path string, roots []string) bool {
 // and codexHome are writable.
 func (s *Sandbox) wrap(bin string, args []string, work, codexHome string) (string, []string) {
 	argv := []string{LandlockHelperArg}
-	for _, p := range append(append([]string{}, landlockSystemRead...), binRoot(bin)) {
+	for _, p := range landlockSystemRead {
 		argv = append(argv, "--ro", p)
 	}
+	argv = append(argv, cliAccess(bin, codexHome)...)
+	argv = append(argv, trustAccess()...)
 	for _, f := range linkedTargets() {
 		argv = append(argv, "--rofile", f)
 	}
@@ -110,8 +161,5 @@ func ProbeLandlock(helper string) (abi int, err error) {
 // must sit next to the binary (measured: the standalone release ships it as a
 // sibling, codex-code-mode-host).
 func CodeModeHost(bin string) string {
-	if real, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = real
-	}
-	return filepath.Join(filepath.Dir(bin), "codex-code-mode-host")
+	return filepath.Join(filepath.Dir(realPath(bin)), "codex-code-mode-host")
 }

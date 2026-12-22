@@ -2,6 +2,7 @@ package compress
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -13,7 +14,8 @@ import (
 // Unit algorithm (docs/design/compression-design.md):
 //  1. skip JSON content
 //  2. split into units: plain lines + fenced regions (atomic)
-//  3. keep head keep_lines + tail keep_lines + every error-signature unit
+//  3. keep head keep_lines + tail keep_lines + every error-signature unit,
+//     and in a log the first lines that name a source location
 //  4. drop the middle; each contiguous run -> one `[ezllm/rtk: N lines elided]`
 //  5. if not strictly smaller, keep the original
 //
@@ -33,10 +35,11 @@ func rtk(msgs []any, opts map[string]any) []any {
 		if p.kind != partToolOutput || p.text == "" || isJSONPayload(p.text) {
 			return "", false
 		}
-		if c := toolClassFor(p.tool, overrides); c != toolLog && c != toolSearch {
+		class := toolClassFor(p.tool, overrides)
+		if class != toolLog && class != toolSearch {
 			return "", false
 		}
-		filtered, ok := filterToolOutput(p.text, keep)
+		filtered, ok := filterToolOutput(p.text, keep, class == toolLog)
 		if !ok || len(filtered) >= len(p.text) {
 			return "", false // integrity skip or no gain
 		}
@@ -45,17 +48,23 @@ func rtk(msgs []any, opts map[string]any) []any {
 }
 
 // filterToolOutput applies the unit algorithm. ok=false means "skip this
-// content" (unclosed fence / degenerate input).
-func filterToolOutput(content string, keep int) (string, bool) {
+// content" (unclosed fence / degenerate input). located also keeps the first
+// maxDiagnostics lines that name a source location: errors in a log, but every
+// line of a search result.
+func filterToolOutput(content string, keep int, located bool) (string, bool) {
 	units, ok := splitUnits(content)
 	if !ok || len(units) == 0 {
 		return content, false
 	}
 	n := len(units)
 	keepAt := make([]bool, n)
+	diagnostics := 0
 	for i := 0; i < n; i++ {
 		if i < keep || i >= n-keep || isErrorUnit(units[i]) {
 			keepAt[i] = true
+		} else if located && diagnostics < maxDiagnostics && diagnostic.MatchString(units[i].text) {
+			keepAt[i] = true
+			diagnostics++
 		}
 	}
 	// Count drops; if nothing drops, no rewrite.
@@ -82,7 +91,7 @@ func filterToolOutput(content string, keep int) (string, bool) {
 		// contiguous dropped run -> one marker
 		run := 0
 		for i < n && !keepAt[i] {
-			run++
+			run += 1 + strings.Count(units[i].text, "\n") // a fenced block is many lines
 			i++
 		}
 		b.WriteString("[ezllm/rtk: ")
@@ -98,67 +107,77 @@ type unit struct {
 	inside bool // true for fence-region units (classified as one)
 }
 
-// splitUnits splits content into lines, grouping ``` fenced regions as single
+// splitUnits splits content into lines, grouping fenced regions as single
 // units. ok=false on an unclosed fence (integrity rule: skip content).
 func splitUnits(content string) ([]unit, bool) {
-	lines := strings.Split(content, "\n")
 	var units []unit
-	inFence := false
 	var fence []string
-	for _, ln := range lines {
-		trimmed := strings.TrimSpace(ln)
-		isFenceMarker := strings.HasPrefix(trimmed, "```")
-		if inFence {
-			fence = append(fence, ln)
-			if isFenceMarker {
-				units = append(units, unit{text: strings.Join(fence, "\n"), inside: true})
-				fence = nil
-				inFence = false
-			}
+	var state fenceState
+	for _, ln := range strings.Split(content, "\n") {
+		inside, closed := state.next(ln)
+		if !inside {
+			units = append(units, unit{text: ln})
 			continue
 		}
-		if isFenceMarker {
-			inFence = true
-			fence = []string{ln}
-			continue
+		fence = append(fence, ln)
+		if closed {
+			units = append(units, unit{text: strings.Join(fence, "\n"), inside: true})
+			fence = nil
 		}
-		units = append(units, unit{text: ln})
 	}
-	if inFence {
+	if state.open() {
 		return nil, false // unclosed fence: skip this content entirely
 	}
 	return units, true
 }
 
+// errorSignatures mark a line that says what went wrong. "fail" covers fail,
+// FAIL:, failed and failure: Go and Jest name a failing test on a line that has
+// no other sign of it.
+var errorSignatures = []string{
+	"error", "fail", "fatal", "panic", "exception", "traceback", "assert",
+	"err!", "cannot ", "can't ", "could not", "couldn't", "unable to",
+	"undefined", "unresolved", "not found", "no such file", "not ok",
+	"denied", "refused", "timed out", "aborted", "killed", "segfault", "core dumped",
+}
+
 // isErrorUnit: the line that must survive — build/CLI error signatures.
 func isErrorUnit(u unit) bool {
-	s := u.text
-	ls := strings.ToLower(s)
-	for _, sig := range []string{
-		"error", "failed", "fatal", "panic", "exception", "traceback",
-		"err!", "cannot ", "undefined reference", "no such file",
-		"permission denied", "killed", "segfault",
-	} {
+	ls := strings.ToLower(u.text)
+	for _, sig := range errorSignatures {
 		if strings.Contains(ls, sig) {
 			return true
 		}
 	}
-	// exit codes: "exit code 1", "exit status 1", "exit: 1"
-	if i := strings.Index(ls, "exit"); i >= 0 {
+	// exit codes: "exit code 1", "exit status 1", "exit: 1", "exit code -9"
+	for rest := ls; ; {
+		i := strings.Index(rest, "exit")
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len("exit"):]
 		// Skip the separator and an optional "code"/"status" word. (This was
 		// TrimLeft with a cutset of those letters, which also ate the start
 		// of unrelated words.)
-		tail := strings.TrimLeft(ls[min(i+4, len(ls)):], " :")
+		tail := strings.TrimLeft(rest, " :")
 		for _, w := range []string{"code", "status"} {
 			tail = strings.TrimPrefix(tail, w)
 		}
-		tail = strings.TrimLeft(tail, " :")
+		tail = strings.TrimPrefix(strings.TrimLeft(tail, " :"), "-")
 		if tail != "" && tail[0] >= '1' && tail[0] <= '9' {
 			return true
 		}
 	}
-	return false
 }
+
+// diagnostic is a source location as compilers, linters and test runners print
+// it: main.go:12:5:, src/main.rs:3:5, Foo.java:12). The message beside it often
+// has no error word at all ("foo_test.go:12: got 1, want 2").
+var diagnostic = regexp.MustCompile(`\.[A-Za-z]\w{0,5}:\d+[:)]`)
+
+// maxDiagnostics bounds how many located lines are kept from the middle of an
+// output: a compiler's list is short, a grep run in a shell is not.
+const maxDiagnostics = 20
 
 func intOption(opts map[string]any, key string, def int) int {
 	if opts == nil {
@@ -196,6 +215,15 @@ func toolCallIDOf(mm map[string]any) string {
 // An id absent from the map is an UNKNOWN tool — preserved, not filtered.
 func toolNamesByCallID(msgs []any) map[string]string {
 	out := map[string]string{}
+	record := func(id, name string) {
+		name = strings.ToLower(name)
+		if have, ok := out[id]; ok && have != name {
+			name = ambiguousTool
+		}
+		if name != "" {
+			out[id] = name
+		}
+	}
 	for _, m := range msgs {
 		mm, ok := m.(map[string]any)
 		if !ok {
@@ -213,12 +241,12 @@ func toolNamesByCallID(msgs []any) map[string]string {
 				}
 				if fn, ok := cm["function"].(map[string]any); ok {
 					if name, _ := fn["name"].(string); name != "" {
-						out[id] = strings.ToLower(name)
+						record(id, name)
 					}
 				}
 				if tu, ok := cm["tool_use"].(map[string]any); ok {
 					if name, _ := tu["name"].(string); name != "" {
-						out[id] = strings.ToLower(name)
+						record(id, name)
 					}
 				}
 			}
@@ -228,7 +256,7 @@ func toolNamesByCallID(msgs []any) map[string]string {
 			id, _ := mm["call_id"].(string)
 			name, _ := mm["name"].(string)
 			if id != "" && name != "" {
-				out[id] = strings.ToLower(name)
+				record(id, name)
 			}
 			continue
 		}
@@ -244,13 +272,18 @@ func toolNamesByCallID(msgs []any) map[string]string {
 				id, _ := bm["id"].(string)
 				name, _ := bm["name"].(string)
 				if id != "" && name != "" {
-					out[id] = strings.ToLower(name)
+					record(id, name)
 				}
 			}
 		}
 	}
 	return out
 }
+
+// ambiguousTool stands for a call id that two different tools used. Some models
+// number their calls from zero every turn, and guessing which call a result
+// belongs to could cut a file read like a log.
+const ambiguousTool = "\x00ambiguous"
 
 // toolClass is the filtering class of a resolved tool name.
 type toolClass int
@@ -274,10 +307,16 @@ const (
 //     names ITS tools is the operator's knowledge, not a guess baked in here;
 //  2. exact built-in names for widely used tools;
 //  3. prefixes (read_*, run_*, …);
-//  4. substrings — only long, distinctive tokens: a short token matched
+//  4. names of file reads and edits anywhere in the name, for a tool that
+//     carries its server's name in front (desktop-commander_read_file);
+//  5. substrings — only long, distinctive tokens: a short token matched
 //     inside a name misfires ("rg" in merge_pr, "ls" in list_tools, "web" in
 //     webfetch) and head/tail-filters content that is not a log;
-//  5. unknown: never truncated (rtk skips it); lossless engines may tidy it.
+//  6. unknown: never truncated (rtk skips it); lossless engines may tidy it.
+//
+// An MCP tool (mcp__server__tool) is judged by its own name: the server's says
+// nothing about it, and "desktop-commander" is not a command. Its short names
+// (query, run) are not taken for a shell's either: only 4 and 5 can cut it.
 var (
 	preserveExact = toolSet("read", "read_file", "view", "cat", "open", "show", "get_file",
 		"edit", "edit_file", "multiedit", "write", "write_file", "create", "insert",
@@ -294,6 +333,9 @@ var (
 	preservePrefixes = []string{"read", "view", "open", "get_file", "show", "edit", "write",
 		"patch", "diff", "apply_patch", "str_replace", "create", "insert", "notebook",
 		"move", "rename", "delete", "undo", "commit", "push", "fetch", "web_fetch"}
+	preserveSubstrings = []string{"read_file", "readfile", "read_text", "read_multiple", "file_read",
+		"get_file", "getfile", "view_file", "open_file", "write_file", "edit_file", "edit_block",
+		"file_content", "apply_patch", "str_replace", "notebook"}
 	logPrefixes     = []string{"run", "exec", "npm", "pnpm", "yarn", "make", "test"}
 	logSubstrings   = []string{"bash", "shell", "terminal", "command", "pytest", "vitest", "mocha", "cargo", "docker", "kubectl"}
 	searchSubstring = []string{"grep", "glob", "search"}
@@ -316,21 +358,33 @@ func toolClassFor(name string, overrides map[string]toolClass) toolClass {
 	if c, ok := overrides[name]; ok {
 		return c
 	}
+	if name == ambiguousTool {
+		return toolPreserve
+	}
+	mcp := strings.HasPrefix(name, "mcp__")
+	if mcp {
+		name = name[strings.LastIndex(name, "__")+len("__"):]
+	}
 	switch {
 	case preserveExact[name]:
 		return toolPreserve
-	case logExact[name]:
+	case logExact[name] && !mcp:
 		return toolLog
-	case searchExact[name]:
+	case searchExact[name] && !mcp:
 		return toolSearch
 	}
 	for _, t := range preservePrefixes {
-		if strings.HasPrefix(name, t) {
+		if strings.HasPrefix(name, t) && !mcp {
+			return toolPreserve
+		}
+	}
+	for _, t := range preserveSubstrings {
+		if strings.Contains(name, t) {
 			return toolPreserve
 		}
 	}
 	for _, t := range logPrefixes {
-		if strings.HasPrefix(name, t) {
+		if strings.HasPrefix(name, t) && !mcp {
 			return toolLog
 		}
 	}

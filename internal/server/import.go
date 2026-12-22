@@ -443,9 +443,15 @@ func hasEnabledKey(a store.AccountSummary) bool {
 func accountInputFrom(a store.AccountSummary) store.AccountInput {
 	enabled, session := a.Enabled, a.RequiresSession
 	capTokens, rate := a.CapTokens, a.RateLimit
+	// 0 is also what an export from before 2.7.0 reads as: keep what is here.
+	var window *int64
+	if a.MaxContextTokens > 0 {
+		window = &a.MaxContextTokens
+	}
 	return store.AccountInput{
 		Name: a.Name, Namespace: a.Namespace, Kind: a.Kind, BaseURL: a.BaseURL,
-		Enabled: &enabled, RequiresSession: &session, QuotaMode: a.QuotaMode,
+		MaxContextTokens: window,
+		Enabled:          &enabled, RequiresSession: &session, QuotaMode: a.QuotaMode,
 		ProbeDelayMS: a.ProbeDelayMS, CapWindow: a.CapWindow, CapTokens: &capTokens,
 		RateLimit: &rate, RateWindow: a.RateWindow, Notes: a.Notes,
 		UsageConvention: string(a.UsageConvention),
@@ -470,6 +476,9 @@ func accountChanges(cur, next store.AccountSummary) []string {
 	diff("rate_limit", cur.RateLimit, next.RateLimit)
 	if next.RateLimit > 0 {
 		diff("rate_window", cur.RateWindow, next.RateWindow)
+	}
+	if next.MaxContextTokens > 0 {
+		diff("max_context_tokens", cur.MaxContextTokens, next.MaxContextTokens)
 	}
 	if next.ProbeDelayMS != 0 {
 		diff("probe_delay_ms", cur.ProbeDelayMS, next.ProbeDelayMS)

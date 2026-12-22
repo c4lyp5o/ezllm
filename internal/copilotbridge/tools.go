@@ -91,7 +91,7 @@ func parseTools(raw json.RawMessage) ([]toolDef, error) {
 		return nil, Unsupported{Code: "invalid_request", Msg: "tools is not an array of function tools"}
 	}
 	if len(defs) > maxTools {
-		return nil, Unsupported{Code: "invalid_request", Msg: fmt.Sprintf("more than %d tools", maxTools)}
+		return nil, Unsupported{Code: "chat_tools_unsupported", Msg: fmt.Sprintf("more than %d tools", maxTools)}
 	}
 	seen := map[string]bool{}
 	for _, d := range defs {

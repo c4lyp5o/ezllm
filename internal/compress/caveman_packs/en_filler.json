@@ -4,26 +4,27 @@
   "description": "Cleanup class: hedging, politeness padding and filler that carries no information. Fires at lite intensity. Every rule here must be one a reviewer can agree cannot change meaning — if a rule could drop a fact, a number or a name, it does not belong in this pack.",
   "rules": [
     {
-      "name": "drop_i_wonder_if",
-      "pattern": "\\bI was wondering if\\s+",
-      "replacement": "",
+      "name": "shrink_i_wonder_if",
+      "pattern": "\\bI was wondering if[ \\t]+",
+      "replacement": "whether ",
       "flags": "gi",
       "category": "filler",
       "minIntensity": "lite",
-      "description": "\"I was wondering if X\" → \"X\". The hedge adds no content."
+      "description": "\"I was wondering if the cache is shared\" → \"whether the cache is shared\". Without \"whether\" a question would read as a claim."
     },
     {
       "name": "drop_i_just_want_to",
-      "pattern": "\\bI just want to\\s+",
+      "pattern": "\\bI just want to[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
       "minIntensity": "lite",
-      "description": "\"I just want to check\" → \"check\"."
+      "description": "\"I just want to check\" → \"check\". Only where a sentence starts: \"when I just want to read it\" would lose its subject.",
+      "where": "sentence_start"
     },
     {
       "name": "drop_please_note_that",
-      "pattern": "\\bplease note that\\s+",
+      "pattern": "\\bplease note that[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
@@ -32,7 +33,7 @@
     },
     {
       "name": "drop_it_is_important_to_note",
-      "pattern": "\\bit is important to (?:note|mention) that\\s+",
+      "pattern": "\\bit is important to (?:note|mention) that[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
@@ -41,7 +42,7 @@
     },
     {
       "name": "drop_in_order_to",
-      "pattern": "\\bin order to\\s+",
+      "pattern": "\\bin order to[ \\t]+",
       "replacement": "to ",
       "flags": "gi",
       "category": "filler",
@@ -50,7 +51,7 @@
     },
     {
       "name": "drop_due_to_the_fact_that",
-      "pattern": "\\bdue to the fact that\\s+",
+      "pattern": "\\bdue to the fact that[ \\t]+",
       "replacement": "because ",
       "flags": "gi",
       "category": "filler",
@@ -59,7 +60,7 @@
     },
     {
       "name": "collapse_a_large_number_of",
-      "pattern": "\\ba large number of\\s+",
+      "pattern": "\\ba large number of[ \\t]+",
       "replacement": "many ",
       "flags": "gi",
       "category": "filler",
@@ -68,7 +69,7 @@
     },
     {
       "name": "drop_as_a_matter_of_fact",
-      "pattern": "\\bas a matter of fact,?\\s+",
+      "pattern": "\\bas a matter of fact,?[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
@@ -77,7 +78,7 @@
     },
     {
       "name": "drop_for_all_intents",
-      "pattern": "\\bfor all intents and purposes,?\\s+",
+      "pattern": "\\bfor all intents and purposes,?[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
@@ -86,21 +87,22 @@
     },
     {
       "name": "shrink_basic_fundamentally",
-      "pattern": "\\b(?:basically|fundamentally|essentially),?\\s+",
+      "pattern": "\\b(?:basically|fundamentally|essentially),?[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
       "minIntensity": "lite",
-      "description": "Hedging adverbs that qualify nothing."
+      "description": "Opening filler. Inside a sentence it hedges: \"basically the same\" is not \"the same\".",
+      "where": "sentence_start"
     },
     {
-      "name": "drop_very_really_quite",
-      "pattern": "\\b(?:very|really|quite|actually)\\s+",
+      "name": "drop_very_really_actually",
+      "pattern": "\\b(?:very|really|actually)[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "filler",
       "minIntensity": "lite",
-      "description": "Intensifiers. Removing them cannot change a factual claim."
+      "description": "Intensifiers. Not \"quite\": \"quite a few\" is many, \"a few\" is not."
     },
     {
       "name": "collapse_whitespace_runs",
@@ -109,7 +111,8 @@
       "flags": "g",
       "category": "filler",
       "minIntensity": "lite",
-      "description": "Runs of 3+ spaces collapse to one. Prose formatting, not content."
+      "description": "Runs of 3+ spaces inside a line collapse to one. Indentation is content: pasted YAML and Python depend on it.",
+      "where": "inside_line"
     }
   ]
 }

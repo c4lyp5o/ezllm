@@ -537,8 +537,8 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
         checked ? 'bg-ok' : 'bg-line-strong')}>
       <motion.span
         className="absolute top-[3px] left-[3px] h-3 w-3 rounded-full bg-white"
-        animate={{ x: reduce ? 0 : checked ? 14 : 0 }}
-        transition={spring}
+        animate={{ x: checked ? 14 : 0 }}
+        transition={reduce ? { duration: 0 } : spring}
       />
     </button>
   );

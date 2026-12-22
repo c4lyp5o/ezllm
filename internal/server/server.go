@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/netip"
 	"runtime/debug"
@@ -34,6 +35,7 @@ import (
 	"github.com/c4lyp5o/ezllm/internal/rules"
 	"github.com/c4lyp5o/ezllm/internal/settings"
 	"github.com/c4lyp5o/ezllm/internal/store"
+	"github.com/c4lyp5o/ezllm/internal/tzloc"
 )
 
 type ctxKey int
@@ -226,7 +228,7 @@ func usageTZOrDefault(tz string) *time.Location {
 	if strings.TrimSpace(tz) == "" {
 		return time.UTC
 	}
-	if loc, err := time.LoadLocation(strings.TrimSpace(tz)); err == nil {
+	if loc, err := tzloc.Load(strings.TrimSpace(tz)); err == nil {
 		return loc
 	}
 	return time.UTC
@@ -321,6 +323,12 @@ func (s *Server) routes() {
 	// Public price catalog (infer token): current/historical rates per
 	// account+model, versioned by effective_from.
 	s.mux.HandleFunc("GET /v1/prices", s.inferAuthed(s.handleCurrentPrices))
+	// The ez apps' integration (ezclient.go): handshake, model cards, and
+	// the cost of a call or a session, each scoped to the calling key.
+	s.mux.HandleFunc("GET /v1/ezllm", s.inferAuthed(s.handleEzInfo))
+	s.mux.HandleFunc("GET /v1/ezllm/models", s.inferAuthed(s.handleEzModels))
+	s.mux.HandleFunc("GET /v1/ezllm/calls/{id}", s.inferAuthed(s.handleEzCall))
+	s.mux.HandleFunc("GET /v1/ezllm/sessions/{id...}", s.inferAuthed(s.handleEzSession))
 	s.mux.HandleFunc("POST /v1/chat/completions", s.inferAuthed(s.inference(provider.SurfaceChat)))
 	s.mux.HandleFunc("POST /v1/messages", s.inferAuthed(s.inference(provider.SurfaceAnthropic)))
 	s.mux.HandleFunc("POST /v1/messages/count_tokens", s.inferAuthed(s.countTokens))
@@ -456,6 +464,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /admin/export", s.admin(s.handleExport))
 	s.mux.HandleFunc("POST /admin/import", s.admin(s.handleImport))
 
+	// A write to an API path ezllm does not have. Without these the mux answers
+	// a bare-text 405, since only the dashboard's "GET /" matches the path.
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, prefix := range apiPrefixes {
+			s.mux.HandleFunc(method+" /"+prefix, noSuchEndpoint)
+		}
+	}
+
 	// Catch-all: the dashboard. Registered last, but Go's mux resolves by
 	// specificity, so every route above wins over this — the SPA and the API
 	// share the origin the unlock gate promises.
@@ -509,7 +525,14 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Add("Vary", "Origin")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", corsPreflightHeaders)
+			// The headers asked for, whatever they are: SDKs send their own
+			// (x-stainless-*), and one the answer leaves out blocks the call.
+			allow := corsPreflightHeaders
+			if asked := r.Header.Get("Access-Control-Request-Headers"); asked != "" {
+				allow = asked
+				h.Add("Vary", "Access-Control-Request-Headers")
+			}
+			h.Set("Access-Control-Allow-Headers", allow)
 			h.Set("Access-Control-Expose-Headers", corsExposedHeaders)
 			h.Set("Access-Control-Max-Age", "600")
 		}
@@ -729,6 +752,7 @@ func maxOutputTokens(m map[string]any) int64 {
 // body: read -> resolve -> swap model -> forward -> ledger.
 func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r = startCall(w, r)
 		lease := s.admit(w, r)
 		if lease == nil {
 			return
@@ -807,8 +831,9 @@ func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 						return
 					}
 				} else if !ok {
-					writeErr(w, http.StatusTooManyRequests, "rate_limited",
-						fmt.Sprintf("token budget cannot cover max_tokens=%d for %q", n, client))
+					writeErrExtra(w, http.StatusTooManyRequests, "rate_limited",
+						fmt.Sprintf("token budget cannot cover max_tokens=%d for %q", n, client),
+						map[string]any{"reason": reasonTokenCap})
 					return
 				} else if id != 0 {
 					reservation = id
@@ -831,7 +856,7 @@ func (s *Server) inference(surface provider.Surface) http.HandlerFunc {
 		routes, err := s.resolver.ResolveCandidates(r.Context(), requested, surface, client)
 		if err != nil {
 			writeResolveErr(w, err)
-			s.ledger(store.Call{
+			s.ledgerFor(r, store.Call{
 				TS: start, Client: client, IP: cip, Surface: store2surface(surface), Alias: requested,
 				Model: requested, Status: errorStatus(err), Err: truncateLedgerErr(err.Error()),
 				// Compression never ran (the request died at resolution), but
@@ -947,7 +972,7 @@ func (s *Server) inferenceMultipart(w http.ResponseWriter, r *http.Request, surf
 	routes, err := s.resolver.ResolveCandidates(r.Context(), requested, surface, client)
 	if err != nil {
 		writeResolveErr(w, err)
-		s.ledger(store.Call{
+		s.ledgerFor(r, store.Call{
 			TS: start, Client: client, IP: cip, Surface: store2surface(surface),
 			Alias: requested, Model: requested, Status: errorStatus(err), Err: truncateLedgerErr(err.Error()),
 		})
@@ -963,7 +988,7 @@ func (s *Server) inferenceMultipart(w http.ResponseWriter, r *http.Request, surf
 	// finishDispatch as JSON: 429 for a rate-limited combo, hop health, the
 	// failover trail.
 	served, res, ferr := s.dispatcher.ForwardCandidates(r.Context(), w, r, routes, body)
-	s.finishDispatch(w, r, store.Call{TS: start, Client: client, IP: cip, Surface: store2surface(surface)},
+	s.finishDispatch(w, r, store.Call{TS: start, Client: client, IP: cip, Surface: store2surface(surface), SessionID: sessionOf(r)},
 		routes, served, res, ferr)
 }
 
@@ -981,7 +1006,10 @@ func resolveErrInfo(err error) (status int, typ string, extra map[string]any) {
 	var nu *router.ErrUnavailable
 	var np *router.ErrPinned
 	var nw *router.ErrWireUnsupported
+	var off *router.ErrDisabled
 	switch {
+	case errors.As(err, &off):
+		return http.StatusNotFound, "model_not_found", nil
 	case errors.As(err, &nf):
 		return http.StatusNotFound, "model_not_found", map[string]any{"available": nf.Hints}
 	case errors.As(err, &np):
@@ -1022,7 +1050,21 @@ func resolveErrInfo(err error) (status int, typ string, extra map[string]any) {
 // rather than a 502 on the multipart ones.
 func writeResolveErr(w http.ResponseWriter, err error) {
 	status, typ, extra := resolveErrInfo(err)
+	var ref *rules.Refusal
+	if errors.As(err, &ref) {
+		setRetryAfter(w, ref.Reason.NextAllowed)
+	}
 	writeErrExtra(w, status, typ, err.Error(), extra)
+}
+
+// setRetryAfter tells a client when a refused request can succeed, in the
+// header its SDK already obeys. The zero time says nothing.
+func setRetryAfter(w http.ResponseWriter, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	secs := max(1, int64(math.Ceil(time.Until(at).Seconds())))
+	w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
 }
 
 func errorStatus(err error) int {
@@ -1196,10 +1238,10 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 				"tz applies only to group_by=day")
 			return
 		}
-		l, err := time.LoadLocation(v)
+		l, err := tzloc.Load(v)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid_request_error",
-				fmt.Sprintf("tz %q does not resolve to a time zone on this host (use an IANA name like Europe/Berlin)", v))
+				fmt.Sprintf("tz %q does not resolve to a time zone on this host (use an IANA name like Europe/Berlin, or an offset like +08:00)", v))
 			return
 		}
 		loc = l
@@ -1207,7 +1249,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 
 	var usedTZ string
 	if groupBy == "day" {
-		usedTZ = loc.String()
+		usedTZ = tzloc.Name(loc)
 	}
 	// Shared across callers for reportTTL (reportcache.go). An open-ended
 	// default window is rounded to the TTL so simultaneous polls share it.
@@ -1385,6 +1427,16 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 // and reports false; on success it returns r carrying the client's identity.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, token string) (*http.Request, bool) {
 	name, roles, err := s.auth.ClientByToken(r.Context(), token)
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrTokenExpired) {
+		// The store could not answer, which says nothing about the key. A 401
+		// here made clients drop a good key or ask their user to sign in.
+		if r.Context().Err() == nil {
+			s.log.Warn("key check failed", "path", logRequestPath(r), "err", err)
+		}
+		w.Header().Set("Retry-After", "1")
+		writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "could not check the API key; retry shortly")
+		return r, false
+	}
 	if err != nil || name == "" {
 		why := "invalid token"
 		if errors.Is(err, store.ErrTokenExpired) {
@@ -1405,12 +1457,15 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, token stri
 	// Per-key token budget. Checked before any upstream work, so an
 	// exhausted key costs one indexed lookup and zero provider calls.
 	if s.db != nil {
+		var tokens store.ClientBudget
 		if budget, berr := s.db.ClientBudgetStatus(r.Context(), name); berr == nil {
+			tokens = budget
 			if budget.Limit > 0 && budget.Used >= budget.Limit {
 				s.noteBudgetReached(name, budget)
 				writeErrExtra(w, http.StatusTooManyRequests, "rate_limited",
 					fmt.Sprintf("token budget reached (%d of %d tokens this %s)", budget.Used, budget.Limit, budget.Window),
-					map[string]any{"limit": budget.Limit, "used": budget.Used, "window": budget.Window})
+					map[string]any{"limit": budget.Limit, "used": budget.Used, "window": budget.Window,
+						"reason": reasonTokenCap})
 				return r, false
 			}
 		} else if !errors.Is(berr, store.ErrNotFound) {
@@ -1418,9 +1473,11 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, token stri
 			writeErr(w, http.StatusServiceUnavailable, "budget_unavailable", "usage meter unavailable")
 			return r, false
 		}
-		if !s.admitSpend(w, r, name) {
+		spend, ok := s.admitSpend(w, r, name)
+		if !ok {
 			return r, false
 		}
+		setBudgetHeader(w, tokens, spend)
 	}
 	ctx := proxy.WithCaller(r.Context(), "client:"+store.HashToken(token))
 	ctx = context.WithValue(ctx, rolesKey{}, roles)
@@ -1506,7 +1563,15 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
 				s.log.Error("panic", "panic_type", fmt.Sprintf("%T", rec), "path", logRequestPath(r), "stack", string(debug.Stack()))
+				// Once an answer has started, a clean end would pass the cut-off
+				// part as the whole: break the connection instead.
+				if sw, ok := w.(*statusWriter); ok && sw.status != 0 {
+					panic(http.ErrAbortHandler)
+				}
 				writeErr(w, http.StatusInternalServerError, "server_error", "internal error")
 			}
 		}()
@@ -1553,27 +1618,30 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w}
 		info := &reqInfo{}
 		start := time.Now()
+		// Deferred, so an answer broken off by a panic still gets its line.
+		defer func() {
+			status := sw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			// Attribution only — never a token, key, or Authorization value.
+			attrs := []any{
+				"method", r.Method, "path", logRequestPath(r), "status", status,
+				"ms", time.Since(start).Milliseconds(), "bytes", sw.bytes,
+				"client", info.client, "account", info.account,
+				"model", info.model, "surface", info.surface,
+			}
+			// Only when they exist: the common line keeps its exact shape, and a
+			// direct request pays nothing for a field it cannot use.
+			if info.alias != "" {
+				attrs = append(attrs, "alias", info.alias)
+			}
+			if info.trail != "" {
+				attrs = append(attrs, "trail", info.trail)
+			}
+			s.log.Info("request", attrs...)
+		}()
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), reqInfoKey, info)))
-		status := sw.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		// Attribution only — never a token, key, or Authorization value.
-		attrs := []any{
-			"method", r.Method, "path", logRequestPath(r), "status", status,
-			"ms", time.Since(start).Milliseconds(), "bytes", sw.bytes,
-			"client", info.client, "account", info.account,
-			"model", info.model, "surface", info.surface,
-		}
-		// Only when they exist: the common line keeps its exact shape, and a
-		// direct request pays nothing for a field it cannot use.
-		if info.alias != "" {
-			attrs = append(attrs, "alias", info.alias)
-		}
-		if info.trail != "" {
-			attrs = append(attrs, "trail", info.trail)
-		}
-		s.log.Info("request", attrs...)
 	})
 }
 
@@ -1678,7 +1746,7 @@ func (s *Server) resolveServiceRequestModel(w http.ResponseWriter, r *http.Reque
 		msg := fmt.Sprintf("%s has no default model configured — bind one in Services or include a model in the request", surface)
 		writeErrExtra(w, http.StatusBadRequest, "service_not_configured", msg,
 			map[string]any{"service": string(surface), "configure": "/services"})
-		s.ledger(store.Call{
+		s.ledgerFor(r, store.Call{
 			TS: started, Client: client, IP: ip, Surface: store2surface(surface),
 			Status: http.StatusBadRequest, Err: msg,
 		})

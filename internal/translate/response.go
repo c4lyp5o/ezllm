@@ -14,7 +14,7 @@ func parseToolArguments(arguments string) any {
 		return map[string]any{}
 	}
 	var input any
-	if err := json.Unmarshal([]byte(arguments), &input); err != nil {
+	if err := unmarshalExact([]byte(arguments), &input); err != nil {
 		return arguments
 	}
 	return input

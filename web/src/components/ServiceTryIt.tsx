@@ -4,7 +4,7 @@
 // Nothing is stored server-side; results live only in this panel.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, generateService, type ServiceSurface } from '../utils/api';
-import { extractMedia, rawPreview, type Media } from '../utils/media';
+import { extractMedia, rawPreview, surfaceKind, type Media } from '../utils/media';
 import { ConfirmModal, CopyButton, Spinner, btn, cx, inputCls, labelCls } from './ui';
 import { Collapse } from './motion';
 
@@ -122,9 +122,11 @@ export function ServiceTryIt({ surface, model }: { surface: ServiceSurface; mode
       if (out.kind === 'blob') {
         const url = URL.createObjectURL(out.blob);
         objectURL.current = url;
-        const kind = out.contentType.split('/')[0];
+        // Some speech servers send their audio without naming its type.
+        const untyped = !out.contentType || /^application\/octet-stream/i.test(out.contentType);
+        const kind = (untyped && surfaceKind(surface)) || out.contentType.split('/')[0];
         if (kind === 'image' || kind === 'audio' || kind === 'video') {
-          setResult({ ms: out.ms, media: [{ kind, src: url, mime: out.contentType }], text: '', links: [], raw: '' });
+          setResult({ ms: out.ms, media: [{ kind, src: url, mime: untyped ? '' : out.contentType }], text: '', links: [], raw: '' });
         } else {
           setResult({ ms: out.ms, media: [], text: await out.blob.text(), links: [], raw: '' });
         }
@@ -226,7 +228,7 @@ export function ServiceTryIt({ surface, model }: { surface: ServiceSurface; mode
               <a key={l} href={l} target="_blank" rel="noreferrer" className="block break-all text-[12px] text-accent underline-offset-2 hover:underline">{l}</a>
             ))}
             {result.media.length === 0 && !result.text && result.links.length === 0 && (
-              <p className="text-[12px] text-mute">No playable audio was found. The raw response is below.</p>
+              <p className="text-[12px] text-mute">Nothing to show was found in the answer.{result.raw ? ' The raw response is below.' : ''}</p>
             )}
             {result.raw && (
               <details>

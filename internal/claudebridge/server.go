@@ -150,6 +150,12 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	sw := &StreamWriter{}
 	res, err := s.Runner.Run(r.Context(), req, alias, sw.Handle)
 	s.Limits.Observe(res.RateLimit, time.Now())
+	if err != nil && sw.stopped {
+		// As on a stream: the answer is complete and paid for, and only what
+		// the CLI did after it failed.
+		s.logf("claude-bridge: native failed after the visible message completed: %s", err)
+		err = nil
+	}
 	if err != nil {
 		s.writeRunError(w, res, err)
 		return

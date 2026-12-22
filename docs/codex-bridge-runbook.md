@@ -46,7 +46,16 @@ With client tools off, `exec` is disabled and `apply_patch` is unreachable, so t
 guarantee holds without Landlock.
 Measurements: [design](design/codex-subscription-design.md) §2.5 and §2.12.
 When Landlock is available, **every** Codex child runs inside it, text-only
-requests included; on the fallback, tool requests also leave the code-mode runtime on.
+requests and the `codex exec` fallback included; on the parity catalog's fallback, tool
+requests also leave the code-mode runtime on.
+
+The child can read the system folders, its login folder and the folder the CLI is
+installed in. If that folder also holds your home or login folder (a CLI at
+`~/bin/codex`, say), it gets the CLI's own files only. Certificates named in
+`SSL_CERT_FILE` and `SSL_CERT_DIR` are readable too.
+
+Kernels before 6.2 (Landlock ABI 1 and 2) cannot stop a confined process from emptying
+a file its user may write to. Everything else on this page holds there.
 
 ### What works where
 

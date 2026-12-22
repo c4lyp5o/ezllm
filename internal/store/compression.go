@@ -120,6 +120,15 @@ func (d *DB) DeleteCompressionProfile(ctx context.Context, id int64) error {
 	if refs > 0 {
 		return fmt.Errorf("store: profile is referenced by %d combo(s); detach first", refs)
 	}
+	// Without this the foreign key refuses the delete, and the operator reads
+	// only "internal error".
+	if err := d.r.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM client_tokens WHERE compression_profile_id = ?`, id).Scan(&refs); err != nil {
+		return err
+	}
+	if refs > 0 {
+		return fmt.Errorf("store: profile is referenced by %d app key(s); detach first", refs)
+	}
 	err := d.WithWriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM compression_profiles WHERE id = ?`, id)
 		if err != nil {

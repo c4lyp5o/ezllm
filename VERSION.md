@@ -11,7 +11,27 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.6.1**
+**Current: v2.7.0**
+
+## v2.7.0 — 2026-12-22
+
+ezcode and ezharness know when they talk to ezllm. Schema v41: an older build refuses to
+open an upgraded database, so back it up first. `retry.retries: 0`,
+`config.yaml` providers and `EZLLM_CORS_ORIGINS` behave differently: see
+[docs/upgrading.md](docs/upgrading.md).
+
+- **Apps that know ezllm:** `/v1/ezllm` tells an app it is ezllm, `/v1/ezllm/models` gives
+  each model's context window, effort levels, bridge flag and price, and
+  `/v1/ezllm/calls/{id}` and `/v1/ezllm/sessions/{id}` say what a request or a conversation
+  cost, for the calling key only.
+- **Call ids:** every response carries `X-Ezllm-Call`, which the ledger keeps with the app
+  that sent the request. `X-Ezllm-Served-By`, `X-Ezllm-Attempts` and `X-Ezllm-Budget` say
+  who answered, after how many tries, and what the key has left.
+- **Cap refusals** name their reason: `spend_cap_reached` or `token_cap_reached`.
+- **Dashboard:** request details show the call id and the app, and a provider has a
+  **Context window** field.
+- **Fixes** in every part of ezllm: routing, translation, the subscription bridges, compression
+  and the dashboard. [CHANGELOG.md](CHANGELOG.md) lists them.
 
 ## v2.6.1 — 2026-12-22
 

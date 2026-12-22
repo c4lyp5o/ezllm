@@ -8,10 +8,21 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
 var offsetRE = regexp.MustCompile(`^([+-])([0-9]{2}):([0-9]{2})$`)
+
+// Name is what Load reads to get loc back: a fixed offset's location is called
+// "UTC+08:00", which neither Load nor a browser accepts.
+func Name(loc *time.Location) string {
+	name := loc.String()
+	if off := strings.TrimPrefix(name, "UTC"); offsetRE.MatchString(off) {
+		return off
+	}
+	return name
+}
 
 // Load returns the location for name. Empty means UTC.
 func Load(name string) (*time.Location, error) {

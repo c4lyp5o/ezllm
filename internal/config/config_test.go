@@ -331,3 +331,18 @@ func TestSecurityRequestLimitsAreBounded(t *testing.T) {
 		t.Fatalf("%+v %v", cfg, err)
 	}
 }
+
+// retry.retries: 0 turns retries off, as docs/API.md says; only a missing key
+// takes the default.
+func TestRetriesZeroMeansNone(t *testing.T) {
+	for yaml, want := range map[string]int{"retry:\n  retries: 0\n": 0, "retry:\n  retries: 2\n": 2, "listen: 127.0.0.1:20129\n": 3} {
+		p := filepath.Join(t.TempDir(), "c.yaml")
+		if err := os.WriteFile(p, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(p)
+		if err != nil || cfg.Retry.Retries != want {
+			t.Errorf("%q: retries = %d, %v; want %d", yaml, cfg.Retry.Retries, err, want)
+		}
+	}
+}

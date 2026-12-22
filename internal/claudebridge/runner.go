@@ -176,18 +176,18 @@ func (r *Runner) Run(ctx context.Context, req Request, alias string, sink func(F
 	defer close(done)
 
 	var stderrTail bridgeutil.TailBuffer
-	go func() {
-		sc := bufio.NewScanner(stderr)
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for sc.Scan() {
-			stderrTail.Add(sc.Text())
-		}
-	}()
+	// DrainLines, not a Scanner: a scanner stops at its first over-long
+	// line, the pipe fills, and the CLI blocks on stderr holding the slot.
+	go bridgeutil.DrainLines(stderr, &stderrTail)
 
 	// Cancellation closes our end of stdin: a replay write blocked on a CLI
 	// that stopped reading returns at once (the deferred kill and reap then
-	// run), instead of holding the slot past the deadline.
-	stopStdin := context.AfterFunc(runCtx, func() { _ = stdin.Close() })
+	// run), instead of holding the slot past the deadline. The kill ends a CLI
+	// that closed its output but never exits.
+	stopStdin := context.AfterFunc(runCtx, func() {
+		_ = stdin.Close()
+		bridgeutil.KillGroup(cmd)
+	})
 	defer stopStdin()
 
 	lines := make(chan []byte)
@@ -303,14 +303,23 @@ func (r *Runner) Run(ctx context.Context, req Request, alias string, sink func(F
 			}
 		}
 	}
+	// After a line over the reader's limit the CLI still writes to a pipe
+	// nobody reads, and Wait would never return.
+	rerr := <-readErr
+	if rerr != nil {
+		bridgeutil.KillGroup(cmd)
+	}
 	waitErr := cmd.Wait()
 	waited = true
+	if !sawResult && rerr == nil && runCtx.Err() != nil {
+		return res, r.deadlineErr(runCtx.Err(), &stderrTail, len(frames))
+	}
 	if !sawResult && res.NativeError == "" {
 		// The CLI always ends a turn with a result frame. Without one it
 		// crashed or its output was unreadable: answering 200 with an empty
 		// message would hide that.
 		why := "exited without a result"
-		if rerr := <-readErr; rerr != nil {
+		if rerr != nil {
 			why = "output unreadable: " + rerr.Error()
 		} else if waitErr != nil {
 			why = "exited without a result: " + waitErr.Error()

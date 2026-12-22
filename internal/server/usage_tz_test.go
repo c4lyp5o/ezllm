@@ -231,3 +231,13 @@ func TestUnresolvableEnvTZStillServes(t *testing.T) {
 		t.Fatalf("server with a bad env tz answered %d, want it to keep serving: %s", code, body)
 	}
 }
+
+// An offset such as +08:00 is a zone Settings accepts, so ?tz= takes it, and
+// the answer names it as the caller wrote it.
+func TestUsageDayAcceptsAFixedOffset(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {})
+	code, _, body := h.do("GET", "/admin/usage?group_by=day&tz=%2B08:00", "tok-admin", "")
+	if code != 200 || !strings.Contains(body, `"tz":"+08:00"`) {
+		t.Fatalf("tz=+08:00 = %d %s", code, body)
+	}
+}

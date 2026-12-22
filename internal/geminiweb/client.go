@@ -185,6 +185,22 @@ func (c *Client) WithRotationURL(endpoint string) *Client {
 // caller's key-test path maps it to a credential failure.
 var ErrNoAccessToken = errors.New("geminiweb: init page yielded no SNlM0e token (cookies expired?)")
 
+// ErrStatus is an HTTP refusal by the web app, with the status it answered: an
+// outage or a rate limit is not a dead cookie.
+type ErrStatus struct {
+	Op   string
+	Code int
+	Body string
+}
+
+func (e ErrStatus) Error() string {
+	msg := fmt.Sprintf("geminiweb: %s: status %d", e.Op, e.Code)
+	if e.Body != "" {
+		msg += ": " + e.Body
+	}
+	return msg
+}
+
 func (c *Client) Init(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+endpointInit, nil)
 	if err != nil {
@@ -200,13 +216,17 @@ func (c *Client) Init(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	page := string(body)
-	if m := reAccessToken.FindStringSubmatch(page); m != nil {
-		c.tokens.accessToken = m[1]
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return ErrStatus{Op: "init", Code: resp.StatusCode}
 	}
-	if c.tokens.accessToken == "" {
+	page := string(body)
+	// This page's own token: one kept from an earlier Init would hide that the
+	// cookies stopped working.
+	m := reAccessToken.FindStringSubmatch(page)
+	if m == nil || m[1] == "" {
 		return ErrNoAccessToken
 	}
+	c.tokens.accessToken = m[1]
 	if m := reBuildLabel.FindStringSubmatch(page); m != nil {
 		c.tokens.buildLabel = m[1]
 	}

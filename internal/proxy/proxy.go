@@ -733,6 +733,7 @@ func (d *Dispatcher) commit(ctx context.Context, w http.ResponseWriter, resp *ht
 
 	// Propagate response headers that matter, minus hop-by-hop and identity.
 	copyResponseHeaders(w, resp)
+	setServedHeaders(w, rt, res.UpstreamAttempts)
 	cw, cross := crossWireFor(rt)
 
 	isSSE := strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")
@@ -1150,6 +1151,7 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 	// their declared context window, so the final error can say so instead of
 	// blaming a cooldown that never happened.
 	contextSkips := 0
+	var tooLong RequestTooLong
 	// failedEndpoints holds, per endpointKey, why that model already failed on
 	// one of the account's keys for a reason no other key would change (a 5xx,
 	// a transport error, a bad request). Its sibling keys are skipped instead
@@ -1232,13 +1234,13 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 		}
 		// Context-size filter (addendum #6): a request whose estimated token
 		// count exceeds the hop's declared context window is filtered BEFORE
-		// dispatch — no paid upstream call, no wasted round-trip. The estimate
-		// is len(body)/4, a standard conservative heuristic that overestimates
-		// slightly, which is exactly what we want for filtering. 0 = unknown
-		// or unlimited — never filtered.
+		// dispatch — no paid upstream call, no wasted round-trip (see
+		// estimateTokens). 0 = unknown or unlimited — never filtered.
 		if rt.Account.MaxContextTokens > 0 {
-			reqEst := int64(len(body)) / 4
+			reqEst := estimateTokens(body, doc, rt.Account.MaxContextTokens)
 			if reqEst > rt.Account.MaxContextTokens {
+				tooLong.Estimated = reqEst
+				tooLong.Max = max(tooLong.Max, rt.Account.MaxContextTokens)
 				d.log.Info("hop skipped: context too small",
 					"account", rt.Account.Namespace, "model", rt.Model,
 					"estimated_tokens", reqEst, "max_context", rt.Account.MaxContextTokens)
@@ -1503,6 +1505,9 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 		// pointer first: the deferred cleaner must not close it a second time.
 		toCommit := fallbackResp
 		fallbackResp = nil
+		// The parked result counted the attempts made up to it; the request
+		// made more before falling back to it.
+		fallbackResult.UpstreamAttempts = led.used
 		res, err := d.commit(ctx, w, toCommit, *fallbackRoute, fallbackResult, fallbackStart)
 		res.Attempts = attempts
 		// commit builds its own Result, as on the in-loop path: a hop that
@@ -1523,10 +1528,10 @@ func (d *Dispatcher) ForwardCandidatesDoc(ctx context.Context, w http.ResponseWr
 	if refusal != nil {
 		return Route{}, Result{Attempts: attempts, UpstreamAttempts: led.used, AttemptBudget: policy.AttemptBudget, LearnedReasoning: result.LearnedReasoning}, refusal
 	}
-	final := errors.New("proxy: all combo endpoints are in five-minute cooldown")
+	final := errors.New("proxy: every endpoint for this model is in cooldown after failures; retry shortly")
 	switch {
 	case contextSkips == len(routes):
-		final = errors.New("proxy: the request is larger than every endpoint's context window (max_context_tokens)")
+		final = &tooLong
 	case contextSkips > 0:
 		final = errors.New("proxy: no endpoint can take the request: each is cooling down or has a context window smaller than it")
 	}

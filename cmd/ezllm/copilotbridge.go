@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/c4lyp5o/ezllm/internal/bridgeutil"
 	"github.com/c4lyp5o/ezllm/internal/copilotbridge"
 	"github.com/c4lyp5o/ezllm/internal/server"
 )
@@ -123,7 +124,9 @@ func copilotCatalog(live []string) []string {
 func copilotLiveModels(bin string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--no-auto-update", "help", "config").Output()
+	cmd := bridgeutil.CheckCommand(ctx, bin, "--no-auto-update", "help", "config")
+	cmd.Env = copilotbridge.CheckEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("copilot help config: %w", err)
 	}

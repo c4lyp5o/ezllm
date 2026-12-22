@@ -5,7 +5,7 @@
   "rules": [
     {
       "name": "can_you_explain_why",
-      "pattern": "\\bcan you explain why\\s+",
+      "pattern": "\\bcan you explain why[ \\t]+",
       "replacementMap": {
         "can you explain why": "Explain why "
       },
@@ -17,7 +17,7 @@
     },
     {
       "name": "could_you_show_me_how",
-      "pattern": "\\bcould you show me how to\\s+",
+      "pattern": "\\bcould you show me how to[ \\t]+",
       "replacement": "Show how to ",
       "flags": "gi",
       "category": "context",
@@ -35,16 +35,17 @@
     },
     {
       "name": "i_would_like_you_to",
-      "pattern": "\\bI would like you to\\s+",
+      "pattern": "\\bI would like you to[ \\t]+",
       "replacement": "",
       "flags": "gi",
       "category": "context",
       "minIntensity": "standard",
-      "description": "\"I would like you to review\" → \"review\"."
+      "description": "\"I would like you to review\" → \"review\".",
+      "where": "sentence_start"
     },
     {
       "name": "could_you_please",
-      "pattern": "\\bcould you please\\s+",
+      "pattern": "\\bcould you please[ \\t]+",
       "replacement": "Please ",
       "flags": "gi",
       "category": "context",
@@ -53,7 +54,7 @@
     },
     {
       "name": "is_there_a_way_to",
-      "pattern": "\\bis there a way (?:to|that we can)\\s+",
+      "pattern": "\\bis there a way (?:to|that we can)[ \\t]+",
       "replacement": "Can we ",
       "flags": "gi",
       "category": "context",
@@ -62,7 +63,7 @@
     },
     {
       "name": "what_is_the_best_way_to",
-      "pattern": "\\bwhat (?:is|'s) the best way to\\s+",
+      "pattern": "\\bwhat (?:is|'s) the best way to[ \\t]+",
       "replacement": "Best way to ",
       "flags": "gi",
       "category": "context",
@@ -71,16 +72,17 @@
     },
     {
       "name": "i_need_help_with",
-      "pattern": "\\bI need (?:some )?help with\\s+",
+      "pattern": "\\bI need (?:some )?help with[ \\t]+",
       "replacement": "Help with ",
       "flags": "gi",
       "category": "context",
       "minIntensity": "standard",
-      "description": "\"I need help with the parser\" → \"Help with the parser\"."
+      "description": "\"I need help with the parser\" → \"Help with the parser\".",
+      "where": "sentence_start"
     },
     {
       "name": "please_could_you_tell_me",
-      "pattern": "\\b(?:please )?could you tell me\\s+",
+      "pattern": "\\b(?:please )?could you tell me[ \\t]+",
       "replacement": "Tell me ",
       "flags": "gi",
       "category": "context",
@@ -89,7 +91,7 @@
     },
     {
       "name": "drop_i_am_currently",
-      "pattern": "\\bI am currently\\s+",
+      "pattern": "\\bI am currently[ \\t]+",
       "replacement": "I'm ",
       "flags": "gi",
       "category": "context",
@@ -97,17 +99,8 @@
       "description": "\"I am currently running\" → \"I'm running\"."
     },
     {
-      "name": "shrink_it_looks_like",
-      "pattern": "\\bit looks like\\s+",
-      "replacement": "seems ",
-      "flags": "gi",
-      "category": "context",
-      "minIntensity": "standard",
-      "description": "\"It looks like the test fails\" → \"seems the test fails\"."
-    },
-    {
       "name": "drop_at_the_moment",
-      "pattern": "\\b(?:at the moment|right now|currently),?\\s+",
+      "pattern": "\\b(?:at the moment|right now|currently),?[ \\t]+",
       "replacement": "now ",
       "flags": "gi",
       "category": "context",
@@ -115,17 +108,8 @@
       "description": "Temporal framing compresses to one word."
     },
     {
-      "name": "collapse_in_terms_of",
-      "pattern": "\\bin terms of\\s+",
-      "replacement": "in ",
-      "flags": "gi",
-      "category": "context",
-      "minIntensity": "standard",
-      "description": "\"in terms of performance\" → \"in performance\"."
-    },
-    {
       "name": "collapse_with_regard_to",
-      "pattern": "\\bwith regard to\\s+",
+      "pattern": "\\bwith regard to[ \\t]+",
       "replacement": "about ",
       "flags": "gi",
       "category": "context",

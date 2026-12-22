@@ -20,7 +20,7 @@ import (
 // prefix cache instead of synthesizing Anthropic cache markers.
 func Request(body []byte, upstreamModel string) ([]byte, error) {
 	var req AnthropicRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := unmarshalExact(body, &req); err != nil {
 		return nil, fmt.Errorf("unmarshal anthropic request: %w", err)
 	}
 
@@ -96,11 +96,15 @@ func translateUserMessage(content any) ([]OpenAIMessage, error) {
 			continue
 		}
 		if block["type"] == "tool_result" {
+			text, images := toolResult(block["content"])
 			msgs = append(msgs, OpenAIMessage{
 				Role:       "tool",
 				ToolCallID: blockString(block, "tool_use_id"),
-				Content:    markToolError(flattenText(block["content"]), block["is_error"] == true),
+				Content:    markToolError(text, block["is_error"] == true),
 			})
+			for _, url := range images {
+				imageParts = append(imageParts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": url}})
+			}
 			continue
 		}
 		if block["type"] == "image" {
@@ -110,6 +114,9 @@ func translateUserMessage(content any) ([]OpenAIMessage, error) {
 			}
 			imageParts = append(imageParts, part)
 			continue
+		}
+		if block["type"] == "document" {
+			b = map[string]any{"type": "text", "text": documentText(block)}
 		}
 		rest = append(rest, b)
 	}
@@ -188,7 +195,11 @@ func translateAssistantMessage(content any) OpenAIMessage {
 		case "tool_use":
 			// `arguments` must be a STRING of compact JSON; json.Marshal
 			// of the parsed input is deterministic (sorted map keys).
-			args, _ := json.Marshal(block["input"])
+			// A call without input is a call with no arguments, not "null".
+			args := []byte("{}")
+			if block["input"] != nil {
+				args, _ = json.Marshal(block["input"])
+			}
 			msg.ToolCalls = append(msg.ToolCalls, OpenAIToolCall{
 				ID:   blockString(block, "id"),
 				Type: "function",

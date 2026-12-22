@@ -355,6 +355,9 @@ func (s *Server) writeErr(w http.ResponseWriter, err error) {
 		case "vision_unsupported", "invalid_image":
 			bridgeutil.WriteJSONBytes(w, http.StatusBadRequest, ErrorEnvelope("invalid_request_error", f.Msg, f.Code))
 			return
+		case "context_length_exceeded":
+			bridgeutil.WriteJSONBytes(w, http.StatusBadRequest, ErrorEnvelope("invalid_request_error", f.Msg, f.Code))
+			return
 		case "chat_tools_unsupported", "chat_parameter_unsupported":
 			// Refused before anything billable: the router fails over on these
 			// codes without parking the hop (proxy classify.go refusesTools).
@@ -424,6 +427,8 @@ func asEnvelope(err error) envelope {
 			return envelope{"authentication_error", f.Msg, f.Code}
 		case "quota_exhausted", "queue_full":
 			return envelope{"rate_limit_error", f.Msg, f.Code}
+		case "context_length_exceeded":
+			return envelope{"invalid_request_error", f.Msg, f.Code}
 		case "model_not_in_plan":
 			return envelope{"permission_error", f.Msg, f.Code}
 		}

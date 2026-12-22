@@ -89,6 +89,24 @@ func ParseRequest(body []byte) (Request, error) {
 	if err := checkClientTools(req.Tools); err != nil {
 		return Request{}, err
 	}
+	// Checked here, not when the CLI's input is built: past this point an error
+	// is the bridge's, and the gateway retries it and rests the login.
+	if _, err := SystemText(req.System); err != nil {
+		return Request{}, err
+	}
+	for i, m := range req.Messages {
+		switch m.Role {
+		case "user", "assistant":
+		case "system":
+			return Request{}, Unsupported{Field: fmt.Sprintf("messages[%d].role=system", i),
+				Reason: "the CLI takes system text only in the system field"}
+		default:
+			return Request{}, fmt.Errorf("claude-bridge: unsupported message role %q", m.Role)
+		}
+		if len(m.Content) == 0 {
+			return Request{}, fmt.Errorf("claude-bridge: messages[%d] has no content", i)
+		}
+	}
 	last := req.Messages[len(req.Messages)-1]
 	if last.Role != "user" {
 		return Request{}, fmt.Errorf("claude-bridge: history must end in a user message (assistant prefill is unsupported)")

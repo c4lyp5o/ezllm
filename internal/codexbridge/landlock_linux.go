@@ -48,6 +48,7 @@ const (
 	landlockRead      = unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR
 	landlockFileWrite = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_READ_FILE
 	landlockFileRead  = unix.LANDLOCK_ACCESS_FS_READ_FILE
+	landlockFileExec  = unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_EXECUTE
 )
 
 // rulesetAttr is the ABI-1 prefix of struct landlock_ruleset_attr; the kernel
@@ -80,9 +81,9 @@ func LandlockABI() (int, error) {
 }
 
 // landlockRestrict confines the calling thread: read-only on ro, full on rw,
-// file read on roFiles, file write on rwFiles. The caller must hold the OS
-// thread and exec from it.
-func landlockRestrict(ro, rw, roFiles, rwFiles []string) error {
+// file read on roFiles, file write on rwFiles, read and run on xFiles. The
+// caller must hold the OS thread and exec from it.
+func landlockRestrict(ro, rw, roFiles, rwFiles, xFiles []string) error {
 	abi, err := LandlockABI()
 	if err != nil {
 		return err
@@ -130,6 +131,11 @@ func landlockRestrict(ro, rw, roFiles, rwFiles []string) error {
 			return err
 		}
 	}
+	for _, p := range xFiles {
+		if err := add(p, landlockFileExec); err != nil {
+			return err
+		}
+	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("landlock: no_new_privs: %w", err)
 	}
@@ -140,14 +146,14 @@ func landlockRestrict(ro, rw, roFiles, rwFiles []string) error {
 }
 
 // LandlockMain is the helper's entry point: argv after LandlockHelperArg is
-// `--ro P … --rw P … --rofile P … --rwfile P … -- BIN ARGS…`, or `--selftest DIR FORBIDDEN`.
+// `--ro P … --rw P … --rofile P … --rwfile P … --xfile P … -- BIN ARGS…`, or `--selftest DIR FORBIDDEN`.
 // It never returns.
 func LandlockMain(args []string) {
 	runtime.LockOSThread() // the restriction and execve must share a thread
 	if len(args) == 3 && args[0] == "--selftest" {
 		os.Exit(landlockSelftest(args[1], args[2]))
 	}
-	var ro, rw, roFiles, rwFiles []string
+	var ro, rw, roFiles, rwFiles, xFiles []string
 	i := 0
 	for ; i < len(args) && args[i] != "--"; i += 2 {
 		if i+1 >= len(args) {
@@ -162,6 +168,8 @@ func LandlockMain(args []string) {
 			roFiles = append(roFiles, args[i+1])
 		case "--rwfile":
 			rwFiles = append(rwFiles, args[i+1])
+		case "--xfile":
+			xFiles = append(xFiles, args[i+1])
 		default:
 			landlockDie("unknown flag %s", args[i])
 		}
@@ -170,7 +178,7 @@ func LandlockMain(args []string) {
 		landlockDie("no command after --")
 	}
 	cmd := args[i+1:]
-	if err := landlockRestrict(ro, rw, roFiles, rwFiles); err != nil {
+	if err := landlockRestrict(ro, rw, roFiles, rwFiles, xFiles); err != nil {
 		landlockDie("%v", err)
 	}
 	if err := unix.Exec(cmd[0], cmd, os.Environ()); err != nil {
@@ -181,7 +189,7 @@ func LandlockMain(args []string) {
 // landlockSelftest proves enforcement, not just availability: inside a domain
 // that allows only dir, a write there succeeds and a read of forbidden fails.
 func landlockSelftest(dir, forbidden string) int {
-	if err := landlockRestrict(nil, []string{dir}, nil, nil); err != nil {
+	if err := landlockRestrict(nil, []string{dir}, nil, nil, nil); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}

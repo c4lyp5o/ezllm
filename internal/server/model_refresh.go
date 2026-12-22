@@ -51,6 +51,10 @@ func (s *Server) StartModelRefresh(ctx context.Context, interval, bootDelay time
 // subset here once dropped custom headers from every refresh. A failed
 // listing keeps the last catalog: the upstream being briefly down must not
 // empty a pool.
+// catalogTimeout bounds one provider's model listing. A var so tests can
+// shorten it.
+var catalogTimeout = time.Minute
+
 func (s *Server) refreshCatalogsOnce(ctx context.Context) bool {
 	success := true
 	accounts, err := s.db.ListAccounts(ctx)
@@ -93,7 +97,12 @@ func (s *Server) refreshCatalogsOnce(ctx context.Context) bool {
 			s.log.Warn("model refresh: adapter unavailable", "account", summary.Namespace, "err", err)
 			continue
 		}
-		models, err := adapter.ListModels(ctx, *acct, key)
+		// Bounded per provider: the upstream client has no overall timeout, and
+		// one that accepts the call and never answers held this job, and with
+		// it every later catalog and price refresh, until a restart.
+		listCtx, cancel := context.WithTimeout(ctx, catalogTimeout)
+		models, err := adapter.ListModels(listCtx, *acct, key)
+		cancel()
 		if err != nil {
 			success = false
 			s.log.Warn("model refresh failed; keeping last catalog", "account", summary.Namespace, "err", err)

@@ -19,7 +19,7 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   the request detail, next to the call id. A provider never sees it, and a provider's own
   `X-Ezllm-*` headers no longer reach the client. Schema 41.
 - **A provider's context window is set in its edit form.** It was only settable through
-  the API.
+  the API. Exporting and importing the configuration carries it.
 - **Starting is safer.** A saved timezone such as `+08:00` no longer stops the next start,
   and neither does a `config.yaml` provider that hangs. `config.yaml` adds providers that
   are missing and no longer overwrites dashboard edits. A lost master key file is named
@@ -37,6 +37,9 @@ Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by rel
   one screenshot could be refused as too long. A request that is too long, or that no
   provider's API can carry, is now a `400` that says so, not a `502`: ezcode, ezharness and
   Claude Code can shorten the chat and go on.
+- **A provider's bad moment stays its own.** One that hangs no longer stops every model and
+  price refresh or the hourly warnings, and one that briefly lists no models keeps its models, forced APIs and test
+  results.
 - **Translation loses less.** A picture a tool returned (a screenshot Claude Code read)
   reaches models on the OpenAI APIs, long number ids in tool calls are no longer rounded,
   and a PDF such a model cannot read leaves a note. Gemini apps may use Google's

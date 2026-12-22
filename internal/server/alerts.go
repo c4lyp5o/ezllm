@@ -244,6 +244,10 @@ func (s *Server) applyRetention(ctx context.Context, now time.Time) {
 	}
 }
 
+// quotaTimeout bounds one usage read of the hourly check. A var so tests can
+// shorten it.
+var quotaTimeout = 30 * time.Second
+
 func (s *Server) readQuotaForAlerts(ctx context.Context, a store.AccountSummary) {
 	var keyID int64
 	var hint string
@@ -272,7 +276,12 @@ func (s *Server) readQuotaForAlerts(ctx context.Context, a store.AccountSummary)
 	if was, ok := s.quotaRefused.Load(a.ID); ok && was == mark {
 		return
 	}
-	q, err := adapter.ReadQuota(ctx, *acct, plaintext)
+	// Bounded for the same reason as catalogTimeout: a usage page that never
+	// answers held every later warning, and the ledger retention that runs
+	// after this check.
+	readCtx, cancel := context.WithTimeout(ctx, quotaTimeout)
+	q, err := adapter.ReadQuota(readCtx, *acct, plaintext)
+	cancel()
 	if errors.Is(err, provider.ErrQuotaUnsupported) {
 		return
 	}

@@ -214,7 +214,10 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	// Save the full listed catalog FIRST, before any scoping or early
 	// return: a test-all with nothing left to probe used to answer
 	// "synced: N" while keeping the old catalog.
-	if err := s.saveCatalog(r.Context(), id, acct.Namespace, models, "manual sync"); err != nil {
+	if err := s.saveCatalog(r.Context(), id, acct.Namespace, models, "manual sync"); errors.Is(err, errEmptyCatalog) {
+		writeErrExtra(w, http.StatusBadGateway, "upstream_error", err.Error(), map[string]any{"retryable": true})
+		return
+	} else if err != nil {
 		s.writeStoreErr(w, err)
 		return
 	}

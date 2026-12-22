@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -93,6 +94,8 @@ func diffIDs(before, after []string) (added, removed []string) {
 	return added, removed
 }
 
+var errEmptyCatalog = errors.New("the provider listed no models; keeping the last list")
+
 // saveCatalog is the one way a listed catalog is stored: it replaces the
 // account's catalog (which also rebuilds the auto-free combos), logs exactly
 // which models came and went, and raises bell notifications for free models
@@ -104,6 +107,12 @@ func (s *Server) saveCatalog(ctx context.Context, acctID int64, namespace string
 		for _, m := range rows {
 			before = append(before, m.ID)
 		}
+	}
+	// A listing without a single model is an outage or an error page, not a
+	// catalog. Saving it would delete every model of the account, its pins and
+	// its test results with them.
+	if len(models) == 0 && len(before) > 0 {
+		return errEmptyCatalog
 	}
 	freeBefore, _ := s.db.FreeModelIDs(ctx, acctID)
 	if err := s.db.UpsertModels(ctx, acctID, models); err != nil {

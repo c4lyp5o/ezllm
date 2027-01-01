@@ -11,7 +11,12 @@ dashboard sidebar, and asserted against this file by
 `internal/server/version_test.go` — bump `internal/server/version.go` and this
 file in the same commit, or the test fails.
 
-**Current: v2.7.0**
+**Current: v2.7.1**
+
+## v2.7.1 — 2027-01-01
+
+Dependencies updated: the Go modules and the dashboard packages. Nothing to change when
+you upgrade from 2.7.0.
 
 ## v2.7.0 — 2026-12-22
 

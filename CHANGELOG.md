@@ -2,6 +2,10 @@
 
 Notable changes, reverse-chronological. Milestone-tagged (M1–M15), then by release; full history via `git log`.
 
+## v2.7.1 — Dependency updates
+
+- Updated the Go modules and the dashboard packages. Nothing to change when you upgrade from 2.7.0.
+
 ## v2.7.0 — Apps that know ezllm
 
 - **Apps can find and use ezllm.** `GET /v1/ezllm` answers a handshake, and
